@@ -102,6 +102,29 @@ $signedPdf = Signer::signer()
  ->sign();
 ```
 
+#### Older `.pfx` files (RC2-40 / 3DES)
+
+OpenSSL 3 and later move the ciphers used by many older `.pfx` exports (for example `pbeWithSHA1And40BitRC2-CBC`, the old Windows default) to the legacy provider, which is off by default. Such a file fails with `Could not decode PKCS#12 certificate: ... unsupported` even with the right password. Either re-export it once with modern algorithms:
+
+```bash
+openssl pkcs12 -legacy -in old.pfx -out tmp.pem -nodes && openssl pkcs12 -export -in tmp.pem -out new.pfx && rm tmp.pem
+```
+
+or enable the legacy provider for PHP with an OpenSSL config passed through `OPENSSL_CONF`:
+
+```ini
+openssl_conf = openssl_init
+[openssl_init]
+providers = provider_sect
+[provider_sect]
+default = default_sect
+legacy = legacy_sect
+[default_sect]
+activate = 1
+[legacy_sect]
+activate = 1
+```
+
 ### External signing lifecycle
 
 Use the prepare/complete lifecycle when a private key is held by another process, HSM, or signing service. Preparation returns the exact CMS signed attributes and their digest together with an opaque, serializable state. The external signer must return a binary RSA PKCS#1 v1.5 signature or DER-encoded ECDSA signature, as indicated by the payload; CMS/PAdES assembly remains inside this library.

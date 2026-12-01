@@ -43,6 +43,41 @@ final class OpenSslCertificateValidatorTest extends TestCase
         }
     }
 
+    public function test_validate_explains_legacy_pkcs12_encryption(): void
+    {
+        // Self-signed throwaway key, exported by LibreSSL with pbeWithSHA1And40BitRC2-CBC (password "legacy").
+        $content = (string) file_get_contents(__DIR__.'/../Fixtures/pkcs12/legacy-rc2-40.pfx');
+        $bundle = [];
+        if (openssl_pkcs12_read($content, $bundle, 'legacy')) {
+            self::markTestSkipped('This PHP build reads RC2-40 PKCS#12 (OpenSSL 1.1 or the legacy provider is enabled).');
+        }
+
+        try {
+            (new OpenSslCertificateValidator)->validate(new CertificateCredentialsDto(null, 'legacy', $content));
+            self::fail('Expected InvalidCertificateException.');
+        } catch (InvalidCertificateException $exception) {
+            self::assertStringStartsWith('Could not decode PKCS#12 certificate: error:', $exception->getMessage());
+            self::assertStringContainsString('legacy encryption algorithm', $exception->getMessage());
+            self::assertStringContainsString('OPENSSL_CONF', $exception->getMessage());
+        }
+    }
+
+    public function test_validate_does_not_blame_legacy_encryption_for_a_wrong_password(): void
+    {
+        $path = __DIR__.'/../../exemplos/cert.pfx';
+        if (! is_file($path)) {
+            self::markTestSkipped('Test certificate exemplos/cert.pfx not found.');
+        }
+
+        try {
+            (new OpenSslCertificateValidator)->validate(new CertificateCredentialsDto($path, 'wrong-password'));
+            self::fail('Expected InvalidCertificateException.');
+        } catch (InvalidCertificateException $exception) {
+            self::assertStringStartsWith('Could not decode PKCS#12 certificate: error:', $exception->getMessage());
+            self::assertStringNotContainsString('legacy', $exception->getMessage());
+        }
+    }
+
     public function test_validate_throws_when_certificate_file_read_fails(): void
     {
         $tmp = tempnam(sys_get_temp_dir(), 'cert');

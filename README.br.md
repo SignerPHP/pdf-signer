@@ -100,6 +100,29 @@ $signedPdf = Signer::signer()
  ->sign();
 ```
 
+#### Arquivos `.pfx` antigos (RC2-40 / 3DES)
+
+O OpenSSL 3 e versões posteriores movem para o provider legado as cifras usadas por muitas exportações antigas de `.pfx` (por exemplo `pbeWithSHA1And40BitRC2-CBC`, o padrão antigo do Windows), e esse provider vem desligado. Um arquivo assim falha com `Could not decode PKCS#12 certificate: ... unsupported` mesmo com a senha certa. Reexporte-o uma vez com algoritmos modernos:
+
+```bash
+openssl pkcs12 -legacy -in antigo.pfx -out tmp.pem -nodes && openssl pkcs12 -export -in tmp.pem -out novo.pfx && rm tmp.pem
+```
+
+ou habilite o provider legado para o PHP com uma configuração do OpenSSL passada em `OPENSSL_CONF`:
+
+```ini
+openssl_conf = openssl_init
+[openssl_init]
+providers = provider_sect
+[provider_sect]
+default = default_sect
+legacy = legacy_sect
+[default_sect]
+activate = 1
+[legacy_sect]
+activate = 1
+```
+
 #### Certificados em nuvem pelo IntegraICP
 
 O adaptador IntegraICP v3 oferece autorização S256, consulta de provedores, descoberta do certificado autorizado e assinatura RAW pelos contratos de assinatura remota. Consulte o [guia de integração](docs/integraicp.md) para o exemplo completo e os requisitos de produção.
