@@ -493,7 +493,7 @@ A revisão da assinatura de um PDF protegido é cifrada com a chave do documento
 
 ```php
 $segundaAssinatura = Signer::signer()
- ->withPdfContent(file_get_contents('/tmp/saida-protegida-assinada.pdf'))
+ ->withPdfContent(file_get_contents('/tmp/output-protected-signed.pdf'))
  ->withPdfPassword('senha-de-usuario-ou-de-dono') // dispensável quando o PDF não tem senha de usuário
  ->withCertificatePath('/tmp/outro-certificado.pfx', 'senha-secreta')
  ->sign();
@@ -756,12 +756,17 @@ php bin/signer-sign --help
 
 - A assinatura digital cobre bytes específicos do PDF (`ByteRange`). Por isso, operações que regravem o arquivo devem ocorrer antes da assinatura.
 - A validação verifica integridade (`ByteRange`) e validade criptográfica CMS/PKCS#7 em PHP (primitivas da `ext-openssl`). Opcionalmente, pode validar cadeia de confiança via trust store (`enableTrustChainValidation(...)`) e política Brasil (`withBrazilPolicy(...)`).
-- A validação da cadeia de confiança é feita em PHP nativo (sem o `openssl` de linha de comando) e cobre um subconjunto da RFC 5280: encadeamento de emissores, assinaturas, validade na data de referência, basicConstraints/pathLen de CA, keyCertSign e algoritmos/chaves fracos. Ela rejeita o que não aplica (extensões críticas desconhecidas, restrições de nomes e de políticas) e não verifica revogação; entradas `TRUSTED CERTIFICATE` do OpenSSL no trust store são ignoradas.
+- A validação da cadeia de confiança é feita em PHP nativo (sem o `openssl` de linha de comando) e cobre um subconjunto da RFC 5280: encadeamento de emissores, assinaturas, validade na data de referência, basicConstraints/pathLen de CA, keyCertSign e algoritmos/chaves fracos. Ela rejeita o que não aplica (extensões críticas desconhecidas, restrições de nomes e de políticas) e não verifica revogação. Os nomes de emissor e titular são comparados como o OpenSSL faz (tipos de string convertidos para UTF-8, espaços colapsados, maiúsculas/minúsculas ASCII ignoradas).
+- Todo certificado de um bundle de confiança personalizado é tratado como âncora de confiança, inclusive intermediárias que não são raízes autoassinadas (comportamento de cadeia parcial, como o `-partial_chain` do OpenSSL): a cadeia é aceita assim que alcança qualquer certificado do bundle, então inclua nele apenas os certificados em que você realmente confia. Entradas PEM `TRUSTED CERTIFICATE` do OpenSSL (com configurações auxiliares de confiança) são ignoradas e não viram âncoras; exporte-as como entradas `CERTIFICATE` comuns se devem ser confiáveis.
+- O valor das assinaturas CMS é verificado com a extensão OpenSSL do PHP: RSA PKCS#1 v1.5, RSASSA-PSS e ECDSA com SHA-1, SHA-2 ou SHA-3. Dois tipos de chave não são suportados:
+  - Ed25519/EdDSA, informado como algoritmo de assinatura não suportado, porque o `openssl_verify()` do PHP não verifica EdDSA;
+  - chaves de certificado exclusivas de RSASSA-PSS (SubjectPublicKeyInfo `id-RSASSA-PSS`, 1.2.840.113549.1.1.10), cujas assinaturas não verificam porque o PHP não as expõe como chaves RSA. Assinaturas RSASSA-PSS feitas com uma chave `rsaEncryption` comum são suportadas.
 - Perfis PAdES:
   - Baseline-B: `SubFilter /ETSI.CAdES.detached`
   - Baseline-T: Baseline-B + RFC3161
   - Baseline-LT: Baseline-T + `DSS` (`Certs`, `OCSPs`, `CRLs`, `VRI`) com coleta best-effort conforme disponibilidade dos endpoints da cadeia
   - Baseline-LTA: Baseline-LT + `Document Timestamp` arquivístico adicional
+- Antes de produzir uma assinatura LT/LTA, o certificado do signatário é consultado nos responders OCSP listados no seu AIA, de forma nativa (sem o `openssl` de linha de comando). Uma resposta "revoked" verificada e atual interrompe a assinatura; respostas inacessíveis, não verificáveis ou desatualizadas são inconclusivas e não bloqueiam. Só assinaturas de resposta RSA PKCS#1 v1.5 e ECDSA são verificadas: respostas OCSP assinadas com RSASSA-PSS ou EdDSA (Ed25519/Ed448) não são suportadas e são tratadas como inconclusivas.
 - A aparência padrão usa `page = 0` e retângulo interno padrão; para controle total, use `withAppearance(...)`.
 - Profundidades PNG suportadas: 1, 2, 4, 8 e 16 bits por canal, incluindo RGBA 16-bit e extração de alpha via SMask.
 - O parse de PDF (xref clássico, xref stream, object streams, `/Prev`, hybrid `/XRefStm`) está no [`signerphp/pdf-core`](https://packagist.org/packages/signerphp/pdf-core).

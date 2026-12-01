@@ -45,6 +45,12 @@ final readonly class NativeOcspSignerCertificateRevocationChecker implements Sig
 
     private const MAX_CHAIN_DEPTH = 10;
 
+    /**
+     * Upper bound on the issuer signatures checked while looking for an issuer or a path to a
+     * trust anchor, so a chain full of same-named certificates cannot cause unbounded work.
+     */
+    private const MAX_SIGNATURE_CHECKS = 64;
+
     public function __construct(
         private X509ExtensionUrlExtractor $urlExtractor = new X509ExtensionUrlExtractor,
         private HttpClientInterface $httpClient = new CurlHttpClient,
@@ -58,10 +64,9 @@ final readonly class NativeOcspSignerCertificateRevocationChecker implements Sig
         }
 
         $urls = $this->urlExtractor->ocspUrls($certificate);
-        $issuerPem = $this->findIssuer($certificatePem, $certificate, $chainPem);
         $trustAnchors = $this->selfSignedRoots($chainPem);
-        if ($urls === [] || $issuerPem === null || $trustAnchors === []
-            || ! $this->chainsToTrustAnchor($issuerPem, $chainPem, $trustAnchors)) {
+        $issuerPem = $urls === [] || $trustAnchors === [] ? null : $this->trustedIssuer($certificatePem, $certificate, $chainPem, $trustAnchors);
+        if ($issuerPem === null) {
             return;
         }
 
@@ -151,8 +156,31 @@ final readonly class NativeOcspSignerCertificateRevocationChecker implements Sig
     }
 
     /**
-     * Walks issuer links inside the signer's chain, checking signatures, CA status and validity,
-     * until one of the self-signed roots of that chain is reached.
+     * The first certificate of the chain that issued $certificatePem (signature verified) and
+     * itself chains to one of the trust anchors.
+     *
+     * @param  array<string, mixed>  $certificate
+     * @param  list<string>  $chainPem
+     * @param  list<string>  $trustAnchors
+     */
+    private function trustedIssuer(string $certificatePem, array $certificate, array $chainPem, array $trustAnchors): ?string
+    {
+        $budget = self::MAX_SIGNATURE_CHECKS;
+        foreach ($this->findIssuers($certificatePem, $certificate, $chainPem, $budget) as $issuerPem) {
+            if ($this->chainsToTrustAnchor($issuerPem, $chainPem, $trustAnchors)) {
+                return $issuerPem;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Searches issuer links inside the signer's chain, checking signatures, CA status and
+     * validity, until one of the self-signed roots of that chain is reached. Every issuer of a
+     * certificate is tried (bounded depth-first search), trust anchors first: with a
+     * cross-certificate and a self-signed root sharing a name and key, the root is not missed
+     * because the cross-certificate came first in the chain.
      *
      * @param  list<string>  $chainPem
      * @param  list<string>  $trustAnchors
@@ -160,22 +188,35 @@ final readonly class NativeOcspSignerCertificateRevocationChecker implements Sig
     private function chainsToTrustAnchor(string $certificatePem, array $chainPem, array $trustAnchors): bool
     {
         $anchors = array_map($this->pemToDer(...), $trustAnchors);
-        $current = $certificatePem;
-        for ($depth = 0; $depth < self::MAX_CHAIN_DEPTH; $depth++) {
-            $parsed = @openssl_x509_parse($current);
-            if (! is_array($parsed) || ! $this->isWithinValidity($parsed) || ! $this->isCa($parsed)) {
-                return false;
-            }
+        $others = array_filter($chainPem, fn (string $pem): bool => ! in_array($this->pemToDer($pem), $anchors, true));
+        $budget = self::MAX_SIGNATURE_CHECKS;
 
-            if (in_array($this->pemToDer($current), $anchors, true)) {
+        return $this->reachesTrustAnchor($certificatePem, [...$trustAnchors, ...$others], $anchors, 0, $budget);
+    }
+
+    /**
+     * @param  list<string>  $candidatesPem
+     * @param  list<string>  $anchorsDer
+     */
+    private function reachesTrustAnchor(string $certificatePem, array $candidatesPem, array $anchorsDer, int $depth, int &$budget): bool
+    {
+        $parsed = @openssl_x509_parse($certificatePem);
+        if (! is_array($parsed) || ! $this->isWithinValidity($parsed) || ! $this->isCa($parsed)) {
+            return false;
+        }
+
+        if (in_array($this->pemToDer($certificatePem), $anchorsDer, true)) {
+            return true;
+        }
+
+        if ($depth + 1 >= self::MAX_CHAIN_DEPTH) {
+            return false;
+        }
+
+        foreach ($this->findIssuers($certificatePem, $parsed, $candidatesPem, $budget) as $parentPem) {
+            if ($this->reachesTrustAnchor($parentPem, $candidatesPem, $anchorsDer, $depth + 1, $budget)) {
                 return true;
             }
-
-            $parent = $this->findIssuer($current, $parsed, $chainPem);
-            if ($parent === null) {
-                return false;
-            }
-            $current = $parent;
         }
 
         return false;
@@ -208,20 +249,32 @@ final readonly class NativeOcspSignerCertificateRevocationChecker implements Sig
     }
 
     /**
+     * Every certificate of $chainPem whose subject is the issuer of $certificate and whose key
+     * verifies its signature, in chain order. Each signature check spends one unit of $budget;
+     * once it is spent, the remaining candidates are not checked.
+     *
      * @param  array<string, mixed>  $certificate
      * @param  list<string>  $chainPem
+     * @return list<string>
      */
-    private function findIssuer(string $certificatePem, array $certificate, array $chainPem): ?string
+    private function findIssuers(string $certificatePem, array $certificate, array $chainPem, int &$budget): array
     {
+        $issuers = [];
         foreach ($chainPem as $candidatePem) {
             $candidate = @openssl_x509_parse($candidatePem);
-            if (is_array($candidate) && ($candidate['subject'] ?? null) === ($certificate['issuer'] ?? false)
-                && openssl_x509_verify($certificatePem, $candidatePem) === 1) {
-                return $candidatePem;
+            if (! is_array($candidate) || ($candidate['subject'] ?? null) !== ($certificate['issuer'] ?? false)) {
+                continue;
+            }
+            if ($budget <= 0) {
+                break;
+            }
+            $budget--;
+            if (openssl_x509_verify($certificatePem, $candidatePem) === 1) {
+                $issuers[] = $candidatePem;
             }
         }
 
-        return null;
+        return $issuers;
     }
 
     /**

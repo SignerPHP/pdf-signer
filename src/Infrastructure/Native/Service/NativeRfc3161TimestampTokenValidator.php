@@ -16,6 +16,9 @@ use SignerPHP\PdfSigner\Infrastructure\Native\Service\Cms\Der;
  */
 final class NativeRfc3161TimestampTokenValidator implements TimestampTokenValidatorInterface
 {
+    /** id-ct-TSTInfo (RFC 3161, 2.4.2). */
+    private const OID_TST_INFO = '1.2.840.113549.1.9.16.1.4';
+
     public function __construct(
         private readonly CmsSignatureVerifier $cmsVerifier = new CmsSignatureVerifier,
     ) {}
@@ -30,6 +33,10 @@ final class NativeRfc3161TimestampTokenValidator implements TimestampTokenValida
 
         if (! $this->cmsVerifier->verify($token)->valid) {
             throw new SignProcessException('Invalid RFC 3161 signature timestamp token (CMS signature verification failed).');
+        }
+
+        if ($token->encapsulatedContentType !== self::OID_TST_INFO) {
+            throw new SignProcessException('Invalid RFC 3161 signature timestamp token (encapsulated content is not a TSTInfo).');
         }
 
         if ($token->encapsulatedContent === null || ! $this->matchesImprint($token->encapsulatedContent, $signatureValue)) {

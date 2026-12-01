@@ -38,7 +38,7 @@ final class PdfObjectGraphReader
         }
 
         $encryptObjectNumber = null;
-        if ($trailer->has('Encrypt')) {
+        if (self::encryptEntry($trailer) !== null) {
             if ($decryptor === null) {
                 throw new ProtectionProcessException('PDF document is already encrypted.');
             }
@@ -49,21 +49,31 @@ final class PdfObjectGraphReader
         /** @var array<int, array{content: string, offsets: array<int, int>}> $objectStreams */
         $objectStreams = [];
 
+        // Every object is read before any is decrypted, so a stream's /Crypt parameters stored in another
+        // object can be looked up whatever the order of the cross-reference entries.
+        /** @var array<int, array{0: PdfIndirectObject, 1: bool}> $read object and whether it is stored directly */
+        $read = [];
         foreach ($document->getXrefEntries() as $objectNumber => $entry) {
             if ($objectNumber === 0 || $entry->isFree()) {
                 continue;
             }
 
-            $object = $entry->isDirectOffset()
-                ? $this->readDirectObject($pdfContent, $objectNumber, (int) $entry->offset())
-                : $this->readCompressedObject($document, $objectStreams, $objectNumber, (int) $entry->objectStreamId(), $pdfContent, $decryptor);
+            $read[$objectNumber] = [
+                $entry->isDirectOffset()
+                    ? $this->readDirectObject($pdfContent, $objectNumber, (int) $entry->offset())
+                    : $this->readCompressedObject($document, $objectStreams, $objectNumber, (int) $entry->objectStreamId(), $pdfContent, $decryptor),
+                $entry->isDirectOffset(),
+            ];
+        }
+        $resolve = static fn (int $objectNumber): ?PdfNode => ($read[$objectNumber][0] ?? null)?->value;
 
-            if ($decryptor !== null && $entry->isDirectOffset() && $objectNumber !== $encryptObjectNumber) {
-                $object = $this->decryptObject($object, $decryptor);
+        foreach ($read as $objectNumber => [$object, $isDirect]) {
+            if ($decryptor !== null && $isDirect && $objectNumber !== $encryptObjectNumber) {
+                $object = $this->decryptObject($object, $decryptor, $resolve);
             }
 
             if (! $this->isStructuralObject($object)) {
-                $objects[$objectNumber] = $object;
+                $objects[$objectNumber] = $decryptor === null ? self::withoutIdentityCryptFilter($object, $resolve) : $object;
             }
         }
 
@@ -86,7 +96,7 @@ final class PdfObjectGraphReader
             throw new ProtectionProcessException('PDF trailer is not a dictionary.');
         }
 
-        $encrypt = $trailer->get('Encrypt');
+        $encrypt = self::encryptEntry($trailer);
         if ($encrypt === null) {
             return ['trailer' => $trailer, 'encrypt' => null, 'encryptObjectNumber' => null];
         }
@@ -131,7 +141,10 @@ final class PdfObjectGraphReader
         return $document;
     }
 
-    private function readDirectObject(string $pdfContent, int $objectNumber, int $offset): PdfIndirectObject
+    /**
+     * @param  list<int>  $resolving  objects whose indirect /Length is being resolved, outermost first
+     */
+    private function readDirectObject(string $pdfContent, int $objectNumber, int $offset, array $resolving = []): PdfIndirectObject
     {
         $parser = new PdfSyntaxParser($pdfContent, $offset);
         $header = $parser->readObjectHeader();
@@ -152,7 +165,7 @@ final class PdfObjectGraphReader
             throw new ProtectionProcessException(sprintf('Stream object %d has no dictionary.', $objectNumber));
         }
 
-        $stream = $this->readStreamData($pdfContent, $parser->position(), $this->resolveStreamLength($pdfContent, $value));
+        $stream = $this->readStreamData($pdfContent, $parser->position(), $this->resolveStreamLength($pdfContent, $value, [...$resolving, $objectNumber]));
 
         return new PdfIndirectObject($objectNumber, $generation, $value, $stream);
     }
@@ -169,7 +182,10 @@ final class PdfObjectGraphReader
         return $last === null ? 0 : $last[1];
     }
 
-    private function resolveStreamLength(string $pdfContent, PdfDictionaryNode $dictionary): ?int
+    /**
+     * @param  list<int>  $resolving  the stream being read and the objects it was reached from
+     */
+    private function resolveStreamLength(string $pdfContent, PdfDictionaryNode $dictionary, array $resolving): ?int
     {
         $length = $dictionary->rawToken('Length');
         if ($length === null) {
@@ -180,12 +196,13 @@ final class PdfObjectGraphReader
             return (int) $length;
         }
 
-        if (preg_match('/^(\d+) \d+ R$/', $length, $matches) !== 1) {
+        // A /Length that refers back to an object in the chain is cyclic: §7.3.8.1 fallback to "endstream".
+        if (preg_match('/^(\d+) \d+ R$/', $length, $matches) !== 1 || in_array((int) $matches[1], $resolving, true)) {
             return null;
         }
 
         try {
-            $lengthObject = $this->readDirectObject($pdfContent, (int) $matches[1], $this->locateObjectHeader($pdfContent, (int) $matches[1]));
+            $lengthObject = $this->readDirectObject($pdfContent, (int) $matches[1], $this->locateObjectHeader($pdfContent, (int) $matches[1]), $resolving);
         } catch (ProtectionProcessException) {
             return null;
         }
@@ -329,7 +346,10 @@ final class PdfObjectGraphReader
      * left as is: the /Contents of signature dictionaries, cross-reference streams and, when
      * /EncryptMetadata is false, metadata streams (§7.6.2).
      */
-    private function decryptObject(PdfIndirectObject $object, OpenedStandardSecurityHandler $decryptor): PdfIndirectObject
+    /**
+     * @param  \Closure(int): ?PdfNode  $resolve  value of an indirect object of the document
+     */
+    private function decryptObject(PdfIndirectObject $object, OpenedStandardSecurityHandler $decryptor, \Closure $resolve): PdfIndirectObject
     {
         // Cross-reference streams, including the strings of their dictionary (/ID), are never encrypted.
         if ($object->value instanceof PdfDictionaryNode && $object->value->rawToken('Type') === '/XRef') {
@@ -342,13 +362,118 @@ final class PdfObjectGraphReader
             : self::decryptNode($object->value, $decrypt);
 
         $stream = $object->stream;
-        if ($stream !== null && $object->value instanceof PdfDictionaryNode) {
-            $type = $object->value->rawToken('Type');
-            $clear = $type === '/Metadata' && ! $decryptor->encryptMetadata;
-            $stream = $clear ? $stream : $decrypt($stream);
+        if ($stream !== null && $value instanceof PdfDictionaryNode) {
+            $crypt = self::cryptFilter($value, $object->objectNumber, $resolve);
+            if ($crypt === null) {
+                $clear = $value->rawToken('Type') === '/Metadata' && ! $decryptor->encryptMetadata;
+                $stream = $clear ? $stream : $decrypt($stream);
+            } else {
+                [$name, $value] = $crypt;
+                if ($name !== '/Identity' && $name !== $decryptor->streamFilterName()) {
+                    throw self::unsupportedCryptFilter($name, $object->objectNumber);
+                }
+                $stream = $name === '/Identity' ? $stream : $decrypt($stream);
+            }
         }
 
         return new PdfIndirectObject($object->objectNumber, $object->generation, $value, $stream);
+    }
+
+    /**
+     * A clear document can only carry the /Identity crypt filter (§7.4.10), which leaves the data as is.
+     * It is dropped so that the document's own encryption applies to the stream once it is protected.
+     */
+    /**
+     * @param  \Closure(int): ?PdfNode  $resolve  value of an indirect object of the document
+     */
+    private static function withoutIdentityCryptFilter(PdfIndirectObject $object, \Closure $resolve): PdfIndirectObject
+    {
+        $crypt = $object->stream !== null && $object->value instanceof PdfDictionaryNode ? self::cryptFilter($object->value, $object->objectNumber, $resolve) : null;
+        if ($crypt === null) {
+            return $object;
+        }
+        if ($crypt[0] !== '/Identity') {
+            throw self::unsupportedCryptFilter($crypt[0], $object->objectNumber);
+        }
+
+        return new PdfIndirectObject($object->objectNumber, $object->generation, $crypt[1], $object->stream);
+    }
+
+    /**
+     * The crypt filter a stream names in its own /Filter (ISO 32000-2 §7.4.10), and the stream dictionary
+     * without it, so the filter is not applied again: its /Name in the matching /DecodeParms, /Identity
+     * when absent. The /Crypt filter has to come first, before any decoding filter.
+     *
+     * @param  \Closure(int): ?PdfNode  $resolve  value of an indirect object of the document
+     * @return array{0: string, 1: PdfDictionaryNode}|null null when the stream has no /Crypt filter
+     */
+    private static function cryptFilter(PdfDictionaryNode $dictionary, int $objectNumber, \Closure $resolve): ?array
+    {
+        $filter = $dictionary->get('Filter');
+        $filters = $filter instanceof PdfArrayNode ? $filter->items : ($filter === null ? [] : [$filter]);
+        $index = null;
+        foreach ($filters as $position => $item) {
+            if ($item instanceof PdfRawNode && $item->token === '/Crypt') {
+                $index = $position;
+                break;
+            }
+        }
+        if ($index === null) {
+            return null;
+        }
+        if ($index !== 0) {
+            throw new ProtectionProcessException(sprintf('Stream object %d applies the /Crypt filter after another filter.', $objectNumber));
+        }
+
+        // The parameters, and each element of a parameter array, may be stored in another object (an
+        // indirect reference, §7.3.10).
+        $dereference = static function (?PdfNode $node) use ($resolve): ?PdfNode {
+            $reference = $node instanceof PdfRawNode ? self::referencedObjectNumber($node->token) : null;
+
+            return $reference === null ? $node : ($resolve($reference) ?? new PdfRawNode('null'));
+        };
+        $parameters = $dereference($dictionary->get('DecodeParms'));
+        $parameter = $dereference($filter instanceof PdfArrayNode
+            ? ($parameters instanceof PdfArrayNode ? ($parameters->items[0] ?? null) : $parameters)
+            : $parameters);
+        if ($parameter instanceof PdfRawNode && $parameter->token === 'null') {
+            $parameter = null;
+        }
+        if ($parameter !== null && ! $parameter instanceof PdfDictionaryNode) {
+            throw new ProtectionProcessException(sprintf('Unsupported /DecodeParms of the /Crypt filter of stream object %d.', $objectNumber));
+        }
+        $name = $parameter?->get('Name');
+        if ($name === null || ($name instanceof PdfRawNode && $name->token === 'null')) {
+            // An absent or null /Name selects the default, /Identity (ISO 32000-1 §7.3.7, §7.4.10).
+            $name = new PdfRawNode('/Identity');
+        }
+        if (! $name instanceof PdfRawNode || ! str_starts_with($name->token, '/')) {
+            throw new ProtectionProcessException(sprintf('Invalid crypt filter /Name in stream object %d.', $objectNumber));
+        }
+
+        $remainingFilters = array_slice($filters, 1);
+        $remainingParameters = $parameters instanceof PdfArrayNode ? array_slice($parameters->items, 1) : [];
+        $entries = [];
+        foreach ($dictionary->entries() as [$key, $entry]) {
+            if ($key === 'Filter') {
+                if ($remainingFilters !== []) {
+                    $entries[] = [$key, new PdfArrayNode($remainingFilters)];
+                }
+            } elseif ($key === 'DecodeParms') {
+                if ($remainingFilters !== [] && $remainingParameters !== []) {
+                    $entries[] = [$key, new PdfArrayNode($remainingParameters)];
+                }
+            } else {
+                $entries[] = [$key, $entry];
+            }
+        }
+
+        return [$name->token, new PdfDictionaryNode($entries)];
+    }
+
+    private static function unsupportedCryptFilter(string $name, int $objectNumber): ProtectionProcessException
+    {
+        return new ProtectionProcessException(sprintf('Unsupported per-stream crypt filter %s in stream object %d.', $name, $objectNumber));
     }
 
     /**
@@ -373,6 +498,16 @@ final class PdfObjectGraphReader
             static fn (array $entry): array => [$entry[0], $map($entry[0], $entry[1])],
             $dictionary->entries(),
         ));
+    }
+
+    /**
+     * The trailer /Encrypt value; a null object is the same as an absent entry (§7.3.9).
+     */
+    private static function encryptEntry(PdfDictionaryNode $trailer): ?PdfNode
+    {
+        $encrypt = $trailer->get('Encrypt');
+
+        return $encrypt instanceof PdfRawNode && $encrypt->token === 'null' ? null : $encrypt;
     }
 
     private static function referencedObjectNumber(?string $reference): ?int

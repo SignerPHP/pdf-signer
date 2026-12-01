@@ -24,7 +24,8 @@ final class EncryptedPdfDocumentTest extends TestCase
         $content = $updated->content();
         self::assertStringStartsWith($document->content(), $content);
         self::assertStringNotContainsString('clear note', $content);
-        self::assertMatchesRegularExpression('/\/Prev \d+/', $content);
+        self::assertSame(1, preg_match_all('/startxref\s+(\d+)/', $document->content(), $startXrefs));
+        self::assertMatchesRegularExpression('/\/Prev '.end($startXrefs[1]).'(?!\d)/', substr($content, strlen($document->content())));
         self::assertMatchesRegularExpression('/\/Encrypt \d+ 0 R/', substr($content, strlen($document->content())));
         // The mirror writes strings as hex.
         self::assertStringContainsString('<'.bin2hex('clear note').'>', $updated->plainMirror());
@@ -130,6 +131,29 @@ final class EncryptedPdfDocumentTest extends TestCase
 
         self::assertNotNull($document);
         self::assertStringContainsString('/Type /Catalog', $document->plainMirror());
+    }
+
+    public function test_failed_opens_keep_passwords_out_of_stack_traces(): void
+    {
+        $previous = ini_set('zend.exception_ignore_args', '0');
+        try {
+            $documents = [
+                'AES-256' => self::document()->content(),
+                'RC4' => (string) file_get_contents(__DIR__.'/../Fixtures/encrypted/rc4-128-r3.pdf'),
+            ];
+            foreach ($documents as $name => $content) {
+                try {
+                    EncryptedPdfDocument::open($content, 'pw-leak-check');
+                    self::fail("$name: a wrong password opened the document");
+                } catch (ProtectionProcessException $exception) {
+                    self::assertStringNotContainsString('pw-leak-check', $exception->getTraceAsString(), $name);
+                    self::assertStringNotContainsString('pw-leak-check', print_r($exception->getTrace(), true), $name);
+                    self::assertStringContainsString('SensitiveParameterValue', print_r($exception->getTrace(), true), $name);
+                }
+            }
+        } finally {
+            ini_set('zend.exception_ignore_args', (string) $previous);
+        }
     }
 
     private static function document(): EncryptedPdfDocument

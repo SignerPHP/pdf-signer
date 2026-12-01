@@ -40,6 +40,17 @@ final class Asn1NodeTest extends TestCase
         self::assertSame("\x30\x0C\x24\x80\x04\x02ab\x04\x02cd\x00\x00", $node->withTag(0x30));
     }
 
+    public function test_constructed_octet_string_segments_must_be_octet_strings(): void
+    {
+        self::assertSame('AB', Asn1Node::readExact("\x24\x80\x04\x01\x41\x04\x01\x42\x00\x00")->octets());
+
+        $this->expectException(\UnexpectedValueException::class);
+        $this->expectExceptionMessage('Constructed OCTET STRING segment has tag 0x02.');
+
+        // OCTET STRING (constructed) { INTEGER 0x414243 }
+        Asn1Node::readExact("\x24\x05\x02\x03\x41\x42\x43")->octets();
+    }
+
     /**
      * @return array<string, array{0:string, 1:string}>
      */
@@ -54,6 +65,8 @@ final class Asn1NodeTest extends TestCase
             'more than four length bytes' => ["\x30\x85\x00\x00\x00\x00\x01", 'Unsupported ASN.1 length.'],
             'length bytes cut short' => ["\x30\x82\x01", 'Truncated ASN.1 length.'],
             'value past the end' => ["\x30\x05\x02\x01\x00", 'ASN.1 element exceeds its container.'],
+            // Overflows to -6 on 32-bit PHP; must be rejected there too, not loop at the same offset.
+            'four-octet length near the integer limit' => ["\x30\x80\x04\x84\xFF\xFF\xFF\xFA\x00\x00", 'ASN.1 element exceeds its container.'],
         ];
     }
 

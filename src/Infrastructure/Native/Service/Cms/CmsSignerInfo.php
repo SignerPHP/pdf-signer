@@ -58,18 +58,23 @@ final readonly class CmsSignerInfo
         $signedAttributes = [];
         if (($fields[$index] ?? null)?->tag === 0xA0) {
             $signedAttributesNode = $fields[$index++];
-            $signedAttributes = self::attributes($signedAttributesNode);
+            $signedAttributes = self::attributes($signedAttributesNode, false);
         }
 
         $signatureAlgorithmNode = ($fields[$index++] ?? throw new \UnexpectedValueException('SignerInfo has no signatureAlgorithm.'))->expectTag(Asn1Node::TAG_SEQUENCE);
         $signatureAlgorithm = self::algorithmOid($signatureAlgorithmNode);
         $signatureAlgorithmParameters = $signatureAlgorithmNode->children()[1] ?? null;
 
-        $signature = ($fields[$index++] ?? throw new \UnexpectedValueException('SignerInfo has no signature.'))->expectTag(Asn1Node::TAG_OCTET_STRING)->octets();
+        $signatureNode = $fields[$index++] ?? throw new \UnexpectedValueException('SignerInfo has no signature.');
+        // BER producers may send the signature value as a constructed OCTET STRING.
+        if ($signatureNode->tag !== Asn1Node::TAG_OCTET_STRING && $signatureNode->tag !== (Asn1Node::TAG_OCTET_STRING | 0x20)) {
+            $signatureNode->expectTag(Asn1Node::TAG_OCTET_STRING);
+        }
+        $signature = $signatureNode->octets();
 
         $unsignedAttributes = [];
         if (($fields[$index] ?? null)?->tag === 0xA1) {
-            $unsignedAttributes = self::attributes($fields[$index++]);
+            $unsignedAttributes = self::attributes($fields[$index++], true);
         }
 
         if (isset($fields[$index])) {
@@ -114,24 +119,64 @@ final readonly class CmsSignerInfo
         return $values[0];
     }
 
+    /**
+     * Whether $certificateDer is the certificate this SignerInfo's sid names, by
+     * issuerAndSerialNumber or subjectKeyIdentifier (RFC 5652, 5.3).
+     */
+    public function identifiesCertificate(string $certificateDer): bool
+    {
+        if ($this->issuerAndSerialNumber !== null) {
+            return self::issuerAndSerialNumber($certificateDer) === $this->issuerAndSerialNumber;
+        }
+
+        return self::subjectKeyIdentifier($certificateDer) === $this->subjectKeyIdentifier;
+    }
+
+    private static function issuerAndSerialNumber(string $certificateDer): ?string
+    {
+        // TBSCertificate { [0] version?, serialNumber, signature, issuer, ... }
+        try {
+            $tbs = Asn1Node::readExact($certificateDer)->expectTag(Asn1Node::TAG_SEQUENCE)->child(0, Asn1Node::TAG_SEQUENCE);
+            $fields = $tbs->children();
+            $offset = ($fields[0] ?? null)?->tag === 0xA0 ? 1 : 0;
+            $serial = ($fields[$offset] ?? throw new \UnexpectedValueException('Certificate has no serial number.'))->expectTag(Asn1Node::TAG_INTEGER);
+            $issuer = ($fields[$offset + 2] ?? throw new \UnexpectedValueException('Certificate has no issuer.'))->expectTag(Asn1Node::TAG_SEQUENCE);
+        } catch (\UnexpectedValueException) {
+            return null;
+        }
+
+        return Der::sequence($issuer->encoded.$serial->encoded);
+    }
+
+    private static function subjectKeyIdentifier(string $certificateDer): ?string
+    {
+        $parsed = @openssl_x509_parse("-----BEGIN CERTIFICATE-----\n".chunk_split(base64_encode($certificateDer), 64, "\n")."-----END CERTIFICATE-----\n");
+        $identifier = is_array($parsed) ? ($parsed['extensions']['subjectKeyIdentifier'] ?? null) : null;
+
+        return is_string($identifier) ? (string) hex2bin(str_replace(':', '', $identifier)) : null;
+    }
+
     private static function algorithmOid(Asn1Node $algorithmIdentifier): string
     {
         return $algorithmIdentifier->expectTag(Asn1Node::TAG_SEQUENCE)->child(0)->oid();
     }
 
     /**
+     * Signed attributes must not repeat a type (RFC 5652, 5.3); unsigned ones may, e.g. several
+     * signature timestamps, so their values are merged.
+     *
      * @return array<string, list<Asn1Node>>
      */
-    private static function attributes(Asn1Node $set): array
+    private static function attributes(Asn1Node $set, bool $mergeRepeated): array
     {
         $attributes = [];
         foreach ($set->children() as $attribute) {
             $attribute->expectTag(Asn1Node::TAG_SEQUENCE);
             $oid = $attribute->child(0)->oid();
-            if (isset($attributes[$oid])) {
+            if (isset($attributes[$oid]) && ! $mergeRepeated) {
                 throw new \UnexpectedValueException(sprintf('Duplicate CMS attribute %s.', $oid));
             }
-            $attributes[$oid] = $attribute->child(1, Asn1Node::TAG_SET)->children();
+            $attributes[$oid] = [...($attributes[$oid] ?? []), ...$attribute->child(1, Asn1Node::TAG_SET)->children()];
         }
 
         return $attributes;

@@ -112,6 +112,10 @@ final readonly class Asn1Node
 
         $value = '';
         foreach ($this->children() as $segment) {
+            // X.690 8.7.3.2: each segment of a constructed OCTET STRING is itself an OCTET STRING.
+            if (($segment->tag & ~0x20) !== self::TAG_OCTET_STRING) {
+                throw new \UnexpectedValueException(sprintf('Constructed OCTET STRING segment has tag 0x%02X.', $segment->tag));
+            }
             $value .= $segment->octets();
         }
 
@@ -223,7 +227,9 @@ final readonly class Asn1Node
             $length = $first;
         }
 
-        if ($position + $length > $total) {
+        // On 32-bit PHP a four-octet length can overflow into a negative number, which would make the
+        // element end before it starts; it never wraps to a small positive value.
+        if ($length < 0 || $position + $length > $total) {
             throw new \UnexpectedValueException('ASN.1 element exceeds its container.');
         }
 

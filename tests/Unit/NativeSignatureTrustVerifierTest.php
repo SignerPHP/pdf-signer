@@ -9,6 +9,7 @@ use PHPUnit\Framework\TestCase;
 use SignerPHP\PdfSigner\Application\DTO\SignatureValidationOptionsDto;
 use SignerPHP\PdfSigner\Infrastructure\Native\Contract\HttpClientInterface;
 use SignerPHP\PdfSigner\Infrastructure\Native\Contract\SignatureCertificateCollectorInterface;
+use SignerPHP\PdfSigner\Infrastructure\Native\Service\Cms\CmsSignedData;
 use SignerPHP\PdfSigner\Infrastructure\Native\Service\Cms\DetachedCmsAssembler;
 use SignerPHP\PdfSigner\Infrastructure\Native\Service\Cms\X509Certificate;
 use SignerPHP\PdfSigner\Infrastructure\Native\Service\Cms\X509PathValidator;
@@ -17,6 +18,7 @@ use SignerPHP\PdfSigner\Infrastructure\Native\Service\LocalPrivateKeySignaturePr
 use SignerPHP\PdfSigner\Infrastructure\Native\Service\NativeFunctionOverrideState;
 use SignerPHP\PdfSigner\Infrastructure\Native\Service\NativeSignatureTrustVerifier;
 use SignerPHP\PdfSigner\Infrastructure\Native\ValueObject\HttpResponse;
+use SignerPHP\PdfSigner\Tests\Support\CmsTestFactory;
 use SignerPHP\PdfSigner\Tests\Support\Pkcs12Fixture;
 
 final class NativeSignatureTrustVerifierTest extends TestCase
@@ -138,6 +140,11 @@ final class NativeSignatureTrustVerifierTest extends TestCase
             'odd length' => ['ABC'],
             'not hexadecimal' => ['NOPE'],
             'malformed DER' => ['ABCD'],
+            'no SignerInfo' => [bin2hex(CmsTestFactory::mapSignedDataFields(CmsTestFactory::sign('data'), static function (array $fields): array {
+                $fields[count($fields) - 1] = "\x31\x00";
+
+                return $fields;
+            }))],
         ];
     }
 
@@ -297,6 +304,28 @@ final class NativeSignatureTrustVerifierTest extends TestCase
     public function test_verify_rejects_ambiguous_subject_key_identifiers(): void
     {
         self::assertSame('', $this->trustedSignerSubject('-keyid', ['ca', 's', 'same-ski'], expectValid: false));
+    }
+
+    public function test_verify_identifies_the_signer_of_a_ber_encoded_cms(): void
+    {
+        // `openssl cms -stream` output: indefinite lengths throughout. Its self-signed signer is the trust anchor.
+        $cms = CmsTestFactory::fixture('rsa-ber-stream.der');
+        $certificates = CmsSignedData::fromDer($cms)->certificates;
+        self::assertCount(1, $certificates);
+
+        $trustStore = (string) tempnam(sys_get_temp_dir(), 'trust-store');
+        file_put_contents($trustStore, "-----BEGIN CERTIFICATE-----\n".chunk_split(base64_encode($certificates[0]), 64, "\n")."-----END CERTIFICATE-----\n");
+
+        try {
+            $result = (new NativeSignatureTrustVerifier)->verify(
+                bin2hex($cms),
+                new SignatureValidationOptionsDto(checkTrustChain: true, trustStorePath: $trustStore),
+            );
+
+            self::assertTrue($result->valid, (string) $result->message);
+        } finally {
+            @unlink($trustStore);
+        }
     }
 
     public function test_verify_skips_undecodable_certificates_while_matching_the_signer(): void

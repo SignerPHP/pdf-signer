@@ -21,6 +21,10 @@ final class NativeCmsSignerInfoInspector
         '2.16.840.1.101.3.4.2.1' => 'sha256',
         '2.16.840.1.101.3.4.2.2' => 'sha384',
         '2.16.840.1.101.3.4.2.3' => 'sha512',
+        '2.16.840.1.101.3.4.2.7' => 'sha3-224',
+        '2.16.840.1.101.3.4.2.8' => 'sha3-256',
+        '2.16.840.1.101.3.4.2.9' => 'sha3-384',
+        '2.16.840.1.101.3.4.2.10' => 'sha3-512',
         '1.2.840.113549.1.1.1' => 'rsaEncryption',
         '1.2.840.113549.1.1.5' => 'sha1WithRSAEncryption',
         '1.2.840.113549.1.1.14' => 'sha224WithRSAEncryption',
@@ -34,6 +38,14 @@ final class NativeCmsSignerInfoInspector
         '1.2.840.10045.4.3.2' => 'ecdsa-with-SHA256',
         '1.2.840.10045.4.3.3' => 'ecdsa-with-SHA384',
         '1.2.840.10045.4.3.4' => 'ecdsa-with-SHA512',
+        '2.16.840.1.101.3.4.3.9' => 'ecdsa_with_SHA3-224',
+        '2.16.840.1.101.3.4.3.10' => 'ecdsa_with_SHA3-256',
+        '2.16.840.1.101.3.4.3.11' => 'ecdsa_with_SHA3-384',
+        '2.16.840.1.101.3.4.3.12' => 'ecdsa_with_SHA3-512',
+        '2.16.840.1.101.3.4.3.13' => 'RSA-SHA3-224',
+        '2.16.840.1.101.3.4.3.14' => 'RSA-SHA3-256',
+        '2.16.840.1.101.3.4.3.15' => 'RSA-SHA3-384',
+        '2.16.840.1.101.3.4.3.16' => 'RSA-SHA3-512',
     ];
 
     /**
@@ -82,7 +94,8 @@ final class NativeCmsSignerInfoInspector
             $year += $year < 50 ? 2000 : 1900;
         }
         $month = (int) $m[2];
-        if ($month < 1 || $month > 12) {
+        // Impossible dates and times (Feb 30, 24:00, ...) are not a signing time; 60 seconds allows a leap second.
+        if (! checkdate($month, (int) $m[3], $year) || (int) $m[4] > 23 || (int) $m[5] > 59 || (int) $m[6] > 60) {
             return null;
         }
 

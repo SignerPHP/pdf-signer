@@ -6,6 +6,7 @@ namespace SignerPHP\PdfSigner\Tests\Unit;
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use SignerPHP\PdfSigner\Infrastructure\Native\Service\Cms\Der;
 use SignerPHP\PdfSigner\Infrastructure\Native\Service\Cms\X509PathValidator;
 
 /**
@@ -95,6 +96,21 @@ final class X509PathValidatorTest extends TestCase
         self::issue('int-rsa512', 'Weak Key CA', 'root', 'v3_ca', ...[...$long, 'rsa:512']);
         self::issue('leaf-weak-ca', 'Leaf Under Weak Key CA', 'int-rsa512', 'v3_leaf', ...$long);
 
+        // RSASSA-PSS: OpenSSL omits hashAlgorithm for SHA-1 (the DEFAULT) and names SHA-256.
+        self::issue('int-rsa', 'RSA Intermediate', 'root', 'v3_ca', ...[...$long, 'rsa:2048']);
+        self::issue('leaf-pss-sha1', 'Leaf PSS SHA1', 'int-rsa', 'v3_leaf', ...$long, digest: 'sha1', signatureOptions: '-sigopt rsa_padding_mode:pss');
+        self::issue('leaf-pss-sha256', 'Leaf PSS SHA256', 'int-rsa', 'v3_leaf', ...$long, digest: 'sha256', signatureOptions: '-sigopt rsa_padding_mode:pss');
+
+        // A renewed intermediate: same subject and key as an expired one.
+        self::issue('int-old', 'Renewed Intermediate', 'root', 'v3_ca', '20150101000000Z', '20160101000000Z');
+        self::issue('int-renewed', 'Renewed Intermediate', 'root', 'v3_ca', '20160101000000Z', '20450101000000Z', reuseKey: 'int-old');
+        self::issue('leaf-renewed', 'Leaf Under Renewed', 'int-renewed', 'v3_leaf', ...$long);
+
+        // A signer certificate pinned in the trust store that has expired, and a new certificate for the
+        // same subject and key issued by a CA that is not trusted.
+        self::issue('pinned-old', 'Pinned Signer', 'root', 'v3_leaf', '20150101000000Z', '20160101000000Z');
+        self::issue('pinned-new', 'Pinned Signer', 'int-rsa', 'v3_leaf', ...$long, reuseKey: 'pinned-old');
+
         foreach (glob(self::$dir.'/*.crt') ?: [] as $file) {
             $der = X509PathValidator::certificatesFromBundle((string) file_get_contents($file));
             self::$certs[basename($file, '.crt')] = $der[0];
@@ -133,6 +149,11 @@ final class X509PathValidatorTest extends TestCase
             'same issuer name, other key skipped by key identifier' => ['leaf-twin-c', [], ['twin-d', 'twin-c']],
             'critical certificatePolicies and extKeyUsage' => ['leaf-policies', ['int'], ['root']],
             'Ed25519 leaf key' => ['leaf-ed25519', ['int'], ['root']],
+            'RSASSA-PSS with SHA-256' => ['leaf-pss-sha256', ['int-rsa'], ['root']],
+            'expired intermediate first, then its renewal' => ['leaf-renewed', ['int-old', 'int-renewed'], ['root']],
+            'renewed intermediate first, then the expired one' => ['leaf-renewed', ['int-renewed', 'int-old'], ['root']],
+            'expired intermediate in the trust store, renewal in the CMS' => ['leaf-renewed', ['int-renewed'], ['int-old', 'root']],
+            'pinned signer: expired copy first, valid copy second' => ['pinned-new', [], ['pinned-old', 'pinned-new']],
         ];
     }
 
@@ -154,6 +175,7 @@ final class X509PathValidatorTest extends TestCase
             'embedded root without intermediate' => ['leaf', ['root'], ['root'], 'unable to get local issuer certificate (depth 0: /CN=Path Leaf)'],
             'anchor outside the trust store, root not embedded' => ['leaf', ['int'], ['unrelated'], 'unable to get local issuer certificate (depth 1: /CN=Path Intermediate)'],
             'anchor outside the trust store, root embedded' => ['leaf', ['int', 'root'], ['unrelated'], 'self-signed certificate in certificate chain (depth 2: /CN=Path Root)'],
+            'expired pinned copy does not vouch for a new certificate with the same key' => ['pinned-new', [], ['pinned-old'], 'unable to get local issuer certificate (depth 0: /CN=Pinned Signer)'],
             'untrusted self-signed leaf' => ['self-signed-leaf', [], ['root'], 'self-signed certificate (depth 0: /CN=Self Signed Leaf)'],
             'leaf expired today' => ['leaf-2020', ['int'], ['root'], 'certificate has expired (depth 0: /CN=Path Leaf 2020)'],
             'leaf not yet valid' => ['leaf-2040', ['int'], ['root'], 'certificate is not yet valid (depth 0: /CN=Path Leaf 2040)'],
@@ -166,6 +188,8 @@ final class X509PathValidatorTest extends TestCase
             'same issuer name, wrong key only' => ['leaf-twin-b', [], ['twin-a'], 'certificate signature failure (depth 0: /CN=Leaf Twin B)'],
             'name constraints are not enforced, so rejected' => ['leaf-name-constrained', ['name-constrained'], ['root'], 'unsupported nameConstraints extension (depth 1: /CN=Name Constrained CA)'],
             'policy constraints are not enforced, so rejected' => ['leaf-policy-constrained', ['policy-constrained'], ['root'], 'unsupported policyConstraints extension (depth 1: /CN=Policy Constrained CA)'],
+            'RSASSA-PSS with SHA-1 (hashAlgorithm absent)' => ['leaf-pss-sha1', ['int-rsa'], ['root'], 'CA signature digest algorithm too weak (depth 0: /CN=Leaf PSS SHA1)'],
+            'only the expired twin of a renewed intermediate' => ['leaf-renewed', ['int-old'], ['root'], 'certificate has expired (depth 1: /CN=Renewed Intermediate)'],
             'SHA-1 signature' => ['leaf-sha1', ['int'], ['root'], 'CA signature digest algorithm too weak (depth 0: /CN=Leaf SHA1)'],
             'RSA 512 leaf key' => ['leaf-rsa512', ['int'], ['root'], 'EE certificate key too weak (depth 0: /CN=Leaf RSA 512)'],
             'RSA 512 CA key' => ['leaf-weak-ca', ['int-rsa512'], ['root'], 'CA certificate key too weak (depth 1: /CN=Weak Key CA)'],
@@ -191,6 +215,49 @@ final class X509PathValidatorTest extends TestCase
             $validator->validate(self::$certs['leaf'], [self::$certs['int']], [self::$certs['root']], new \DateTimeImmutable),
         );
         self::assertNull($validator->validate(self::$certs['leaf'], [], [self::$certs['int']], new \DateTimeImmutable));
+    }
+
+    public function test_matches_issuer_names_as_openssl_canonicalizes_them(): void
+    {
+        $caKey = self::ecKey();
+        $caSubject = self::distinguishedName([['2.5.4.6', 0x13, 'BR'], ['2.5.4.10', 0x13, 'Canon  Test'], ['2.5.4.3', 0x13, 'Canon CA']]);
+        $ca = self::handBuilt($caSubject, $caSubject, $caKey, $caKey, Der::sequence(
+            Der::sequence(Der::objectIdentifier('2.5.29.19')."\x01\x01\xFF".Der::octetString(Der::sequence("\x01\x01\xFF")))
+            .Der::sequence(Der::objectIdentifier('2.5.29.15')."\x01\x01\xFF".Der::octetString("\x03\x02\x02\x04"))
+        ));
+        $now = new \DateTimeImmutable;
+
+        // Same name as the CA subject once canonicalized: UTF8String instead of PrintableString, other case and spacing.
+        $sameName = self::distinguishedName([['2.5.4.6', 0x0C, 'br'], ['2.5.4.10', 0x0C, " canon\ttest "], ['2.5.4.3', 0x0C, 'CANON   ca']]);
+        $leaf = self::handBuilt($sameName, self::distinguishedName([['2.5.4.3', 0x0C, 'Canon Leaf']]), self::ecKey(), $caKey);
+        self::assertNull((new X509PathValidator)->validate($leaf, [], [$ca], $now));
+
+        $otherName = self::distinguishedName([['2.5.4.6', 0x0C, 'br'], ['2.5.4.10', 0x0C, 'canon test'], ['2.5.4.3', 0x0C, 'canon cb']]);
+        $stranger = self::handBuilt($otherName, self::distinguishedName([['2.5.4.3', 0x0C, 'Canon Stranger']]), self::ecKey(), $caKey);
+        self::assertSame(
+            'unable to get local issuer certificate (depth 0: /CN=Canon Stranger)',
+            (new X509PathValidator)->validate($stranger, [], [$ca], $now),
+        );
+    }
+
+    public function test_stops_after_too_many_signature_checks(): void
+    {
+        // Certificates with the intermediate's subject but other keys: each one costs a failed signature check.
+        $intSubject = self::distinguishedName([['2.5.4.3', 0x0C, 'Path Intermediate']]);
+        $decoys = [];
+        for ($index = 0; $index < X509PathValidator::MAX_SIGNATURE_CHECKS; $index++) {
+            $decoys[] = self::handBuilt(self::distinguishedName([['2.5.4.3', 0x0C, 'Decoy Root']]), $intSubject, self::ecKey(), self::ecKey());
+        }
+        $now = new \DateTimeImmutable;
+        $untrusted = [...$decoys, self::$certs['int']];
+
+        self::assertSame(
+            'unable to get local issuer certificate (too many candidate issuers) (depth 0: /CN=Path Leaf)',
+            (new X509PathValidator)->validate(self::$certs['leaf'], $untrusted, [self::$certs['root']], $now),
+        );
+        // Within the budget, the same candidates still lead to the real intermediate.
+        self::assertNull((new X509PathValidator(maxSignatureChecks: X509PathValidator::MAX_SIGNATURE_CHECKS + 2))
+            ->validate(self::$certs['leaf'], $untrusted, [self::$certs['root']], $now));
     }
 
     public function test_reports_undecodable_inputs(): void
@@ -228,6 +295,49 @@ final class X509PathValidatorTest extends TestCase
         ));
     }
 
+    private static function ecKey(): \OpenSSLAsymmetricKey
+    {
+        $key = openssl_pkey_new(['private_key_type' => OPENSSL_KEYTYPE_EC, 'curve_name' => 'prime256v1']);
+        self::assertNotFalse($key);
+
+        return $key;
+    }
+
+    /**
+     * @param  list<array{0:string,1:int,2:string}>  $attributes  one single-valued RDN per OID, string tag, value
+     */
+    private static function distinguishedName(array $attributes): string
+    {
+        return Der::sequence(implode('', array_map(
+            static fn (array $attribute): string => Der::set(Der::sequence(Der::objectIdentifier($attribute[0]).Der::tlv($attribute[1], $attribute[2]))),
+            $attributes,
+        )));
+    }
+
+    /**
+     * A v3 certificate built field by field and signed with ECDSA-SHA256 by $signer.
+     */
+    private static function handBuilt(string $issuer, string $subject, \OpenSSLAsymmetricKey $subjectKey, \OpenSSLAsymmetricKey $signer, string $extensions = ''): string
+    {
+        $details = openssl_pkey_get_details($subjectKey);
+        self::assertIsArray($details);
+        $spki = (string) base64_decode((string) preg_replace('/-----[^-]+-----|\s+/', '', (string) $details['key']), true);
+        $algorithm = Der::algorithmIdentifier('1.2.840.10045.4.3.2', false);
+        $tbs = Der::sequence(
+            Der::contextSpecific(0, "\x02\x01\x02")
+            .Der::tlv(0x02, "\x01".random_bytes(8))
+            .$algorithm
+            .$issuer
+            .Der::sequence(Der::tlv(0x17, '150101000000Z').Der::tlv(0x17, '450101000000Z'))
+            .$subject
+            .$spki
+            .($extensions !== '' ? Der::contextSpecific(3, $extensions) : '')
+        );
+        self::assertTrue(openssl_sign($tbs, $signature, $signer, OPENSSL_ALGO_SHA256));
+
+        return Der::sequence($tbs.$algorithm.Der::tlv(0x03, "\x00".$signature));
+    }
+
     /**
      * @param  list<string>  $untrusted
      * @param  list<string>  $trusted
@@ -258,10 +368,16 @@ final class X509PathValidatorTest extends TestCase
         string $notAfter,
         string $newKey = 'ec -pkeyopt ec_paramgen_curve:prime256v1',
         string $digest = 'sha256',
+        ?string $reuseKey = null,
+        string $signatureOptions = '',
     ): void {
+        $key = $reuseKey !== null ? "-key $file.key" : "-newkey $newKey -nodes -keyout $file.key";
+        if ($reuseKey !== null) {
+            copy(self::$dir."/$reuseKey.key", self::$dir."/$file.key");
+        }
         self::shell(<<<SH
-            openssl req -new -newkey $newKey -nodes -keyout $file.key -out $file.csr -subj "/CN=$cn" -config ca.cnf
-            openssl ca -batch -config ca.cnf -cert $issuer.crt -keyfile $issuer.key -md $digest -in $file.csr -out $file.crt -extensions $extensions -startdate $notBefore -enddate $notAfter -notext
+            openssl req -new $key -out $file.csr -subj "/CN=$cn" -config ca.cnf
+            openssl ca -batch -config ca.cnf -cert $issuer.crt -keyfile $issuer.key -md $digest $signatureOptions -in $file.csr -out $file.crt -extensions $extensions -startdate $notBefore -enddate $notAfter -notext
             SH);
     }
 

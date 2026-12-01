@@ -10,6 +10,7 @@ use SignerPHP\PdfSigner\Application\DTO\TimestampOptionsDto;
 use SignerPHP\PdfSigner\Domain\Exception\SignProcessException;
 use SignerPHP\PdfSigner\Infrastructure\Native\Contract\HttpClientInterface;
 use SignerPHP\PdfSigner\Infrastructure\Native\Service\Cms\Der;
+use SignerPHP\PdfSigner\Infrastructure\Native\Service\Cms\StrictDerReader;
 use SignerPHP\PdfSigner\Infrastructure\Native\Service\NativeRfc3161TimestampTokenProvider;
 use SignerPHP\PdfSigner\Infrastructure\Native\ValueObject\HttpResponse;
 
@@ -268,7 +269,34 @@ final class NativeRfc3161TimestampTokenProviderTest extends TestCase
             'SignedData is malformed.',
         ];
         yield 'bytes after the TimeStampResp' => [Der::sequence($granted)."\x00", 'Trailing bytes after DER element.'];
-        yield 'extra element in TimeStampResp' => [Der::sequence($granted.Der::sequence('').Der::null()), 'TimeStampResp is malformed.'];
+        yield 'extra element in TimeStampResp' => [Der::sequence($granted.Der::sequence('').Der::null()), 'DER value has more than 2 elements.'];
+        yield 'many tiny elements in TimeStampResp' => [Der::sequence(str_repeat(Der::null(), 200000)), 'DER value has more than 2 elements.'];
+        yield 'oversized failInfo' => [Der::sequence(Der::sequence("\x02\x01\x02".Der::tlv(0x03, "\x00".str_repeat("\x00", 1 << 20)))), 'PKIFailureInfo is malformed.'];
+        yield 'too many status strings' => [Der::sequence(Der::sequence("\x02\x01\x02".Der::sequence(str_repeat(Der::tlv(0x0C, ''), 65)))), 'DER value has more than 64 elements.'];
+        yield 'SignedData version not an INTEGER' => [
+            Der::sequence($granted.Der::sequence(Der::objectIdentifier('1.2.840.113549.1.7.2').Der::contextSpecific(0, Der::sequence(Der::null().Der::set('').Der::sequence($tstInfoOid).Der::set(''))))),
+            'SignedData is malformed.',
+        ];
+        yield 'SignedData version with empty contents' => [
+            Der::sequence($granted.Der::sequence(Der::objectIdentifier('1.2.840.113549.1.7.2').Der::contextSpecific(0, Der::sequence("\x02\x00".Der::set('').Der::sequence($tstInfoOid).Der::set(''))))),
+            'SignedData is malformed.',
+        ];
+        yield 'SignedData version with a redundant leading octet' => [
+            Der::sequence($granted.Der::sequence(Der::objectIdentifier('1.2.840.113549.1.7.2').Der::contextSpecific(0, Der::sequence("\x02\x02\x00\x03".Der::set('').Der::sequence($tstInfoOid).Der::set(''))))),
+            'SignedData is malformed.',
+        ];
+        yield 'SignedData digestAlgorithms not a SET' => [
+            Der::sequence($granted.Der::sequence(Der::objectIdentifier('1.2.840.113549.1.7.2').Der::contextSpecific(0, Der::sequence("\x02\x01\x03".Der::sequence('').Der::sequence($tstInfoOid).Der::set(''))))),
+            'SignedData is malformed.',
+        ];
+        yield 'SignedData with an unexpected optional element' => [
+            Der::sequence($granted.Der::sequence(Der::objectIdentifier('1.2.840.113549.1.7.2').Der::contextSpecific(0, Der::sequence("\x02\x01\x03".Der::set('').Der::sequence($tstInfoOid).Der::set('').Der::set(''))))),
+            'SignedData is malformed.',
+        ];
+        yield 'SignedData with crls before certificates' => [
+            Der::sequence($granted.Der::sequence(Der::objectIdentifier('1.2.840.113549.1.7.2').Der::contextSpecific(0, Der::sequence("\x02\x01\x03".Der::set('').Der::sequence($tstInfoOid).Der::contextSpecific(1, '').Der::contextSpecific(0, '').Der::set(''))))),
+            'SignedData is malformed.',
+        ];
         yield 'unexpected element in PKIStatusInfo' => [Der::sequence(Der::sequence("\x02\x01\x02\x02\x01\x00")), 'PKIStatusInfo is malformed.'];
         yield 'status text not a UTF8String' => [Der::sequence(Der::sequence("\x02\x01\x02".Der::sequence(Der::octetString('busy')))), 'PKIFreeText is malformed.'];
         yield 'indefinite length' => ["\x30\x80".$granted."\x00\x00", 'Indefinite length is not allowed in DER.'];
@@ -278,6 +306,131 @@ final class NativeRfc3161TimestampTokenProviderTest extends TestCase
         yield 'truncated length' => ["\x30\x82\x01", 'Truncated DER length.'];
         yield 'truncated element' => ["\x30", 'Truncated DER element.'];
         yield 'high-tag-number form' => ["\x1F\x01\x00", 'Unsupported DER high-tag-number form.'];
+    }
+
+    public function test_request_token_hex_rejects_a_real_reply_whose_signer_infos_are_not_a_set(): void
+    {
+        $client = $this->tsaClient(transform: static function (string $reply): string {
+            [$status, $token] = StrictDerReader::children(StrictDerReader::readExact($reply)[1]);
+            [$contentType, $content] = StrictDerReader::children($token[1]);
+            $signedData = StrictDerReader::children(StrictDerReader::children($content[1])[0][1]);
+            $fields = array_map(static fn (array $element): string => $element[2], $signedData);
+            $fields[count($fields) - 1] = "\x05\x00";
+
+            return Der::sequence($status[2].Der::sequence($contentType[2].Der::contextSpecific(0, Der::sequence(implode('', $fields)))));
+        });
+
+        $this->expectException(SignProcessException::class);
+        $this->expectExceptionMessage('Could not extract RFC3161 token from TSA response. SignedData is malformed.');
+
+        (new OpenSslRfc3161TimestampTokenProvider($client))->requestTokenHex(self::DOCUMENT, [0, 4, 8, 4], new TimestampOptionsDto(tsaUrl: self::TSA_URL));
+    }
+
+    public function test_request_token_hex_accepts_a_tst_info_with_every_optional_field(): void
+    {
+        // accuracy, ordering TRUE, nonce, tsa [0] GeneralName and extensions [1] with one Extension.
+        $hex = $this->requestWithTstInfo(static fn (string $imprint, string $nonce): string => self::tstInfo(
+            $imprint,
+            Der::sequence("\x02\x01\x01")."\x01\x01\xFF".$nonce.self::tsaName().self::extensions(),
+        ));
+
+        self::assertMatchesRegularExpression('/^[0-9A-F]+$/', $hex);
+    }
+
+    /**
+     * @return iterable<string, array{0:string}>
+     */
+    public static function validSerialNumbers(): iterable
+    {
+        yield 'zero' => ["\x02\x01\x00"];
+        yield 'leading zero before a high octet' => ["\x02\x02\x00\x80"];
+        yield 'negative' => ["\x02\x02\xFF\x7F"];
+        yield '20 octets' => [Der::tlv(0x02, "\x7F".str_repeat("\xA5", 19))];
+    }
+
+    #[DataProvider('validSerialNumbers')]
+    public function test_request_token_hex_accepts_a_der_serial_number(string $serialNumber): void
+    {
+        $hex = $this->requestWithTstInfo(static fn (string $imprint, string $nonce): string => self::tstInfo($imprint, $nonce, $serialNumber));
+
+        self::assertMatchesRegularExpression('/^[0-9A-F]+$/', $hex);
+    }
+
+    /**
+     * @return iterable<string, array{0:\Closure(string, string): string, 1:string}>
+     */
+    public static function malformedTstInfos(): iterable
+    {
+        $prefix = 'Could not extract RFC3161 token from TSA response. ';
+
+        yield 'version not an INTEGER' => [
+            static fn (string $imprint, string $nonce): string => Der::sequence(Der::null().Der::objectIdentifier('1.2.3.4.1').$imprint."\x02\x01\x01".self::genTime().$nonce),
+            $prefix.'TSTInfo version is malformed.',
+        ];
+        yield 'policy not an OID' => [
+            static fn (string $imprint, string $nonce): string => Der::sequence("\x02\x01\x01".Der::null().$imprint."\x02\x01\x01".self::genTime().$nonce),
+            $prefix.'TSTInfo policy is malformed.',
+        ];
+        yield 'serialNumber not an INTEGER' => [
+            static fn (string $imprint, string $nonce): string => Der::sequence("\x02\x01\x01".Der::objectIdentifier('1.2.3.4.1').$imprint.Der::null().self::genTime().$nonce),
+            $prefix.'TSTInfo serialNumber is malformed.',
+        ];
+        yield 'empty serialNumber' => [
+            static fn (string $imprint, string $nonce): string => self::tstInfo($imprint, $nonce, "\x02\x00"),
+            $prefix.'TSTInfo serialNumber is malformed.',
+        ];
+        yield 'serialNumber with a redundant leading zero' => [
+            static fn (string $imprint, string $nonce): string => self::tstInfo($imprint, $nonce, "\x02\x02\x00\x01"),
+            $prefix.'TSTInfo serialNumber is malformed.',
+        ];
+        yield 'serialNumber with a redundant leading 0xFF' => [
+            static fn (string $imprint, string $nonce): string => self::tstInfo($imprint, $nonce, "\x02\x02\xFF\x80"),
+            $prefix.'TSTInfo serialNumber is malformed.',
+        ];
+        yield 'empty version' => [
+            static fn (string $imprint, string $nonce): string => Der::sequence("\x02\x00".Der::objectIdentifier('1.2.3.4.1').$imprint."\x02\x01\x01".self::genTime().$nonce),
+            $prefix.'TSTInfo version is malformed.',
+        ];
+        yield 'version with a redundant leading zero' => [
+            static fn (string $imprint, string $nonce): string => Der::sequence("\x02\x02\x00\x01".Der::objectIdentifier('1.2.3.4.1').$imprint."\x02\x01\x01".self::genTime().$nonce),
+            $prefix.'TSTInfo version is malformed.',
+        ];
+        yield 'genTime replaced by NULL' => [
+            static fn (string $imprint, string $nonce): string => Der::sequence("\x02\x01\x01".Der::objectIdentifier('1.2.3.4.1').$imprint."\x02\x01\x01".Der::null().$nonce),
+            $prefix.'TSTInfo genTime is malformed.',
+        ];
+        yield 'duplicate nonce' => [
+            static fn (string $imprint, string $nonce): string => self::tstInfo($imprint, $nonce.$nonce),
+            $prefix.'TSTInfo is malformed.',
+        ];
+        yield 'nonce after tsa [0]' => [
+            static fn (string $imprint, string $nonce): string => self::tstInfo($imprint, self::tsaName().$nonce),
+            $prefix.'TSTInfo is malformed.',
+        ];
+        yield 'unknown optional field' => [
+            static fn (string $imprint, string $nonce): string => self::tstInfo($imprint, $nonce.Der::null()),
+            $prefix.'TSTInfo is malformed.',
+        ];
+        yield 'nonce missing among other optional fields' => [
+            static fn (string $imprint, string $nonce): string => self::tstInfo($imprint, "\x01\x01\xFF".self::tsaName()),
+            'TSA response does not echo the timestamp request nonce.',
+        ];
+        yield 'nonce mismatch' => [
+            static fn (string $imprint, string $nonce): string => self::tstInfo($imprint, "\x02\x01\x07"),
+            'TSA response nonce does not match the timestamp request.',
+        ];
+    }
+
+    /**
+     * @param  \Closure(string, string): string  $tstInfo
+     */
+    #[DataProvider('malformedTstInfos')]
+    public function test_request_token_hex_rejects_a_malformed_tst_info(\Closure $tstInfo, string $message): void
+    {
+        $this->expectException(SignProcessException::class);
+        $this->expectExceptionMessage($message);
+
+        $this->requestWithTstInfo($tstInfo);
     }
 
     public function test_request_token_hex_rejects_bytes_after_a_real_reply(): void
@@ -377,13 +530,14 @@ final class NativeRfc3161TimestampTokenProviderTest extends TestCase
         $provider = new NativeRfc3161TimestampTokenProvider($client);
         $options = $this->oauthOptions();
 
+        $start = time();
         $provider->requestTokenHex('abcdefgh', [0, 4, 4, 4], $options);
         $cache = new \ReflectionProperty(NativeRfc3161TimestampTokenProvider::class, 'oauthTokenCache');
         /** @var array<string, array{token:string,expiresAt:int}> $entries */
         $entries = $cache->getValue();
         $key = array_key_first($entries);
         self::assertNotNull($key);
-        self::assertGreaterThanOrEqual(time() + 59, $entries[$key]['expiresAt']);
+        self::assertGreaterThanOrEqual($start + 60, $entries[$key]['expiresAt']);
         $entries[$key]['expiresAt'] = time() + 10;
         $cache->setValue(null, $entries);
 
@@ -440,12 +594,74 @@ final class NativeRfc3161TimestampTokenProviderTest extends TestCase
     }
 
     /**
-     * An HTTP client that issues real TimeStampResp values with `openssl ts -reply` and, for the
-     * OAuth endpoint, returns the given body.
+     * Answers the request with a hand-built TimeStampResp around the TSTInfo returned by $tstInfo,
+     * which receives the request's messageImprint and nonce (both as full DER elements).
+     *
+     * @param  \Closure(string, string): string  $tstInfo
      */
-    private function tsaClient(int $tsaStatus = 200, string $oauthBody = '', int $oauthStatus = 200): HttpClientInterface
+    private function requestWithTstInfo(\Closure $tstInfo): string
     {
-        return new class(self::$dir, $tsaStatus, $oauthBody, $oauthStatus) implements HttpClientInterface
+        $client = new class($tstInfo) implements HttpClientInterface
+        {
+            /** @param \Closure(string, string): string $tstInfo */
+            public function __construct(private readonly \Closure $tstInfo) {}
+
+            public function request(string $method, string $url, array $headers = [], string $body = '', int $timeoutSeconds = 10, bool $followRedirects = false): HttpResponse
+            {
+                // TimeStampReq ::= SEQUENCE { version, messageImprint, nonce, certReq }
+                [, $imprint, $nonce] = array_column(StrictDerReader::children(StrictDerReader::readExact($body)[1]), 2);
+                $eContent = Der::sequence(Der::objectIdentifier('1.2.840.113549.1.9.16.1.4').Der::contextSpecific(0, Der::octetString(($this->tstInfo)($imprint, $nonce))));
+                $signedData = Der::sequence("\x02\x01\x03".Der::set('').$eContent.Der::set(''));
+                $token = Der::sequence(Der::objectIdentifier('1.2.840.113549.1.7.2').Der::contextSpecific(0, $signedData));
+
+                return new HttpResponse(200, Der::sequence(Der::sequence("\x02\x01\x00").$token));
+            }
+        };
+
+        return (new OpenSslRfc3161TimestampTokenProvider($client))->requestTokenHex(self::DOCUMENT, [0, 4, 8, 4], new TimestampOptionsDto(tsaUrl: self::TSA_URL));
+    }
+
+    /**
+     * A TSTInfo with valid mandatory fields followed by the given optional fields.
+     */
+    private static function tstInfo(string $imprint, string $optional, string $serialNumber = "\x02\x01\x01"): string
+    {
+        return Der::sequence("\x02\x01\x01".Der::objectIdentifier('1.2.3.4.1').$imprint.$serialNumber.self::genTime().$optional);
+    }
+
+    /**
+     * tsa [0] GeneralName: a CHOICE, so the tag is explicit around directoryName [4] Name, itself
+     * explicit around the Name SEQUENCE (CN=TSA Test).
+     */
+    private static function tsaName(): string
+    {
+        $name = Der::sequence(Der::set(Der::sequence(Der::objectIdentifier('2.5.4.3').Der::tlv(0x0C, 'TSA Test'))));
+
+        return Der::contextSpecific(0, Der::contextSpecific(4, $name));
+    }
+
+    /**
+     * extensions [1] IMPLICIT Extensions with one Extension ::= SEQUENCE { extnID, extnValue }.
+     */
+    private static function extensions(): string
+    {
+        return Der::contextSpecific(1, Der::sequence(Der::objectIdentifier('1.2.3.4.5').Der::octetString(Der::null())));
+    }
+
+    private static function genTime(): string
+    {
+        return Der::tlv(0x18, '20260101000000Z');
+    }
+
+    /**
+     * An HTTP client that issues real TimeStampResp values with `openssl ts -reply` and, for the
+     * OAuth endpoint, returns the given body. $transform, when given, rewrites each TSA reply.
+     *
+     * @param  (\Closure(string): string)|null  $transform
+     */
+    private function tsaClient(int $tsaStatus = 200, string $oauthBody = '', int $oauthStatus = 200, ?\Closure $transform = null): HttpClientInterface
+    {
+        return new class(self::$dir, $tsaStatus, $oauthBody, $oauthStatus, $transform) implements HttpClientInterface
         {
             /** @var list<array{method:string,url:string,headers:array<int,string>,body:string}> */
             public array $calls = [];
@@ -459,6 +675,8 @@ final class NativeRfc3161TimestampTokenProviderTest extends TestCase
                 private readonly int $tsaStatus,
                 private readonly string $oauthBody,
                 private readonly int $oauthStatus,
+                /** @var (\Closure(string): string)|null */
+                private readonly ?\Closure $transform,
             ) {}
 
             public function request(string $method, string $url, array $headers = [], string $body = '', int $timeoutSeconds = 10, bool $followRedirects = false): HttpResponse
@@ -485,6 +703,9 @@ final class NativeRfc3161TimestampTokenProviderTest extends TestCase
                 }
 
                 $this->lastReply = (string) file_get_contents($reply);
+                if ($this->transform !== null) {
+                    $this->lastReply = ($this->transform)($this->lastReply);
+                }
 
                 return new HttpResponse($this->tsaStatus, $this->lastReply);
             }

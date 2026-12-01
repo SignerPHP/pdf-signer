@@ -58,6 +58,8 @@ final class NativeCmsSignerInfoInspectorTest extends TestCase
         return [
             'RSA-PSS' => ['rsa-pss.der', 'sha256', 'rsassaPss'],
             'Ed25519 (unnamed)' => ['ed25519.der', 'sha512', '1.3.101.112'],
+            'SHA3-256 with RSA' => ['sha3-256.der', 'sha3-256', 'rsaEncryption'],
+            'ECDSA with SHA3-256' => ['ecdsa-sha3-256.der', 'sha3-256', 'ecdsa_with_SHA3-256'],
         ];
     }
 
@@ -88,6 +90,11 @@ final class NativeCmsSignerInfoInspectorTest extends TestCase
             'UTCTime before 2000' => [0x17, '991231235959Z', 'Dec 31 23:59:59 1999 GMT'],
             'GeneralizedTime with fraction' => [0x18, '20261124093005.25Z', 'Nov 24 09:30:05.25 2026 GMT'],
             'invalid month' => [0x17, '261306185601Z', null],
+            'February 30' => [0x17, '260230120000Z', null],
+            'hour 24' => [0x17, '260506240000Z', null],
+            'minute 60' => [0x17, '260506186000Z', null],
+            'second 61' => [0x17, '260506185961Z', null],
+            'leap second' => [0x18, '20161231235960Z', 'Dec 31 23:59:60 2016 GMT'],
             'malformed time' => [0x17, '2605Z', null],
             'not a time type' => [0x0C, '260506185601Z', null],
         ];
