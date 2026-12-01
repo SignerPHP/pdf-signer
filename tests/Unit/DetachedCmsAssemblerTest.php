@@ -92,7 +92,7 @@ final class DetachedCmsAssemblerTest extends TestCase
             exec('openssl cms -inform DER -in '.escapeshellarg($filename).' -cmsout -print 2>&1', $output, $exitCode);
             self::assertSame(0, $exitCode, implode("\n", $output));
             $decoded = implode("\n", $output);
-            self::assertMatchesRegularExpression('/object:\\s*(?:id-smime-aa-signingCertificateV2|1\\.2\\.840\\.113549\\.1\\.9\\.16\\.2\\.47)\\b/', $decoded);
+            self::assertMatchesRegularExpression('/object:\\s*(?:id-smime-aa-signingCertificateV2|(?:undefined \\()?1\\.2\\.840\\.113549\\.1\\.9\\.16\\.2\\.47)\\b/', $decoded);
             self::assertStringNotContainsString('object: signingTime', $decoded);
             self::assertStringContainsString('object: contentType', $decoded);
             self::assertStringContainsString('object: messageDigest', $decoded);

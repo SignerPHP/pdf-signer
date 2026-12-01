@@ -358,7 +358,7 @@ final class OpenSslSignatureTrustVerifierTest extends TestCase
         file_put_contents("$dir/x509.cnf", "[req]\ndistinguished_name = dn\n[dn]\n[v3]\nsubjectKeyIdentifier = hash\n");
         exec("cd $d && openssl req -x509 -newkey rsa:2048 -nodes -keyout ca.key -out ca.crt -subj /CN=Order-CA -days 1 -config x509.cnf -extensions v3 2>&1"
             .' && openssl req -x509 -newkey rsa:2048 -nodes -keyout s.key -out s.crt -subj /CN=Order-Signer -days 1 -config x509.cnf -extensions v3 2>&1'
-            .' && openssl req -x509 -key s.key -out same-ski.crt -subj /CN=Order-Other -days 1 -config x509.cnf -extensions v3 2>&1'
+            .' && openssl req -new -x509 -key s.key -out same-ski.crt -subj /CN=Order-Other -days 1 -config x509.cnf -extensions v3 2>&1'
             ." && printf data > d && openssl cms -sign -binary -nodetach -outform DER $signFlags -signer s.crt -inkey s.key -certfile ca.crt -in d -out t.der 2>&1", $output, $exitCode);
         self::assertSame(0, $exitCode, implode("\n", $output));
 
