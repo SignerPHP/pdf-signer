@@ -126,7 +126,6 @@ final class DocumentLongTermValidationApplierTest extends TestCase
     {
         $applier = new DocumentLongTermValidationApplier;
         $method = new \ReflectionMethod($applier, 'dedupeRefs');
-        $method->setAccessible(true);
 
         $result = $method->invoke($applier, [
             new PDFValueReference(10),
@@ -142,7 +141,6 @@ final class DocumentLongTermValidationApplierTest extends TestCase
     {
         $applier = new DocumentLongTermValidationApplier;
         $method = new \ReflectionMethod($applier, 'signatureVriKey');
-        $method->setAccessible(true);
 
         $key = $method->invoke($applier, new ExtractedPdfSignature(7, [0, 1, 2, 3], '0000', '', true));
 

@@ -90,14 +90,15 @@ jobs:
         run: composer tests:coverage
 
   tests-supported-php:
-    # composer.json allows PHP ^8.2; run the suite on the older supported versions too,
-    # so constants or functions that only exist in newer PHP releases are caught.
+    # composer.json allows PHP ^8.2; run the suite on the other supported versions too:
+    # older ones catch constants or functions that only exist in newer releases, and the
+    # newest one catches deprecations and behaviour changes.
     name: Tests (PHP ${{ matrix.php }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        php: ["8.2", "8.3"]
+        php: ["8.2", "8.3", "8.5"]
     steps:
       - name: Checkout
         uses: actions/checkout@v7
