@@ -323,7 +323,7 @@ final class NativeRfc3161TimestampTokenProviderTest extends TestCase
         $this->expectException(SignProcessException::class);
         $this->expectExceptionMessage('Could not extract RFC3161 token from TSA response. SignedData is malformed.');
 
-        (new OpenSslRfc3161TimestampTokenProvider($client))->requestTokenHex(self::DOCUMENT, [0, 4, 8, 4], new TimestampOptionsDto(tsaUrl: self::TSA_URL));
+        (new NativeRfc3161TimestampTokenProvider($client))->requestTokenHex(self::DOCUMENT, [0, 4, 8, 4], new TimestampOptionsDto(tsaUrl: self::TSA_URL));
     }
 
     public function test_request_token_hex_accepts_a_tst_info_with_every_optional_field(): void
@@ -618,7 +618,7 @@ final class NativeRfc3161TimestampTokenProviderTest extends TestCase
             }
         };
 
-        return (new OpenSslRfc3161TimestampTokenProvider($client))->requestTokenHex(self::DOCUMENT, [0, 4, 8, 4], new TimestampOptionsDto(tsaUrl: self::TSA_URL));
+        return (new NativeRfc3161TimestampTokenProvider($client))->requestTokenHex(self::DOCUMENT, [0, 4, 8, 4], new TimestampOptionsDto(tsaUrl: self::TSA_URL));
     }
 
     /**
