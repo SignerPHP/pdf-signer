@@ -97,6 +97,16 @@ final readonly class OpenSslSignatureTrustVerifier implements TimeAwareSignature
             '/etc/pki/tls/certs/ca-bundle.crt',
             '/etc/ssl/ca-bundle.pem',
         ];
+        // Then the bundle PHP's OpenSSL itself is configured with (openssl.cafile, or the build default,
+        // e.g. Homebrew's), and /etc/ssl/cert.pem (macOS, Alpine, the BSDs).
+        $locations = openssl_get_cert_locations();
+        foreach (['ini_cafile', 'default_cert_file'] as $key) {
+            $location = $locations[$key] ?? '';
+            if (is_string($location) && $location !== '') {
+                $candidates[] = $location;
+            }
+        }
+        $candidates[] = '/etc/ssl/cert.pem';
 
         foreach ($candidates as $candidate) {
             if (is_file($candidate)) {
