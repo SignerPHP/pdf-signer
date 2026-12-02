@@ -39,6 +39,8 @@ final class CertificateChainInSignatureTest extends TestCase
         ]));
 
         $d = escapeshellarg(self::$dir);
+        // Explicit modern PBE: LibreSSL (the macOS `openssl`) defaults to RC2-40, which OpenSSL 3+ cannot read without the legacy provider.
+        $pbe = '-keypbe AES-256-CBC -certpbe AES-256-CBC -macalg sha256';
         exec(<<<SH
             set -e; cd $d
             openssl req -x509 -newkey rsa:2048 -nodes -keyout root.key -out root.crt -days 2 -subj /CN=Chain-Test-Root -config ext.cnf -extensions v3_ca
@@ -47,9 +49,9 @@ final class CertificateChainInSignatureTest extends TestCase
             openssl req -new -newkey rsa:2048 -nodes -keyout leaf.key -out leaf.csr -subj /CN=Chain-Test-Signer -config ext.cnf
             openssl x509 -req -in leaf.csr -CA int.crt -CAkey int.key -CAcreateserial -out leaf.crt -days 2 -extfile ext.cnf -extensions v3_leaf
             cat int.crt root.crt > chain.pem
-            openssl pkcs12 -export -inkey leaf.key -in leaf.crt -certfile chain.pem -passout pass:secret -out signer.pfx
-            openssl pkcs12 -export -inkey leaf.key -in leaf.crt -certfile int.crt -passout pass:secret -out intermediate-only.pfx
-            openssl pkcs12 -export -inkey leaf.key -in leaf.crt -certfile root.crt -passout pass:secret -out missing-intermediate.pfx
+            openssl pkcs12 -export -inkey leaf.key -in leaf.crt -certfile chain.pem -passout pass:secret $pbe -out signer.pfx
+            openssl pkcs12 -export -inkey leaf.key -in leaf.crt -certfile int.crt -passout pass:secret $pbe -out intermediate-only.pfx
+            openssl pkcs12 -export -inkey leaf.key -in leaf.crt -certfile root.crt -passout pass:secret $pbe -out missing-intermediate.pfx
             openssl req -x509 -newkey rsa:2048 -nodes -keyout unrelated.key -out unrelated.crt -days 2 -subj /CN=Unrelated-Root -config ext.cnf -extensions v3_ca
             SH.' 2>&1', $output, $exitCode);
         if ($exitCode !== 0) {

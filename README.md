@@ -102,6 +102,46 @@ $signedPdf = Signer::signer()
  ->sign();
 ```
 
+#### Older `.pfx` files (RC2-40 / 3DES)
+
+OpenSSL 3 and later move the ciphers used by many older `.pfx` exports (for example `pbeWithSHA1And40BitRC2-CBC`, the old Windows default) to the legacy provider, which is off by default. Such a file fails with `Could not decode PKCS#12 certificate: ... unsupported` even with the right password. Either re-export it once with modern algorithms:
+
+Use an OpenSSL 3 or later executable for both commands (not LibreSSL). If needed, set `OPENSSL_BIN` to its absolute path before running this Bash example; on macOS with Homebrew, use `export OPENSSL_BIN="$(brew --prefix openssl@3)/bin/openssl"` if OpenSSL 3 is installed.
+
+```bash
+(
+  set -eu
+  openssl_bin="${OPENSSL_BIN:-openssl}"
+  if ! "$openssl_bin" version | grep -Eq '^OpenSSL ([3-9]|[1-9][0-9]+)\.'; then
+    echo "OpenSSL 3 or later is required; set OPENSSL_BIN to its executable." >&2
+    exit 1
+  fi
+  umask 077
+  pem=$(mktemp)
+  trap 'rm -f "$pem"' EXIT
+  trap 'exit 1' HUP INT TERM
+  "$openssl_bin" pkcs12 -legacy -in old.pfx -out "$pem"
+  "$openssl_bin" pkcs12 -export -in "$pem" -out new.pfx -keypbe AES-256-CBC -certpbe AES-256-CBC -macalg sha256
+)
+```
+
+The Bash example encrypts the intermediate key and removes the temporary file on exit. Use strong passphrases when prompted.
+
+Alternatively, an administrator can enable the legacy provider for PHP through `OPENSSL_CONF`. This enables legacy algorithms for the entire process; prefer re-exporting the archive:
+
+```ini
+openssl_conf = openssl_init
+[openssl_init]
+providers = provider_sect
+[provider_sect]
+default = default_sect
+legacy = legacy_sect
+[default_sect]
+activate = 1
+[legacy_sect]
+activate = 1
+```
+
 ### External signing lifecycle
 
 Use the prepare/complete lifecycle when a private key is held by another process, HSM, or signing service. Preparation returns the exact CMS signed attributes and their digest together with an opaque, serializable state. The external signer must return a binary RSA PKCS#1 v1.5 signature or DER-encoded ECDSA signature, as indicated by the payload; CMS/PAdES assembly remains inside this library.
@@ -662,13 +702,15 @@ use SignerPHP\PdfSigner\Presentation\Signer;
 
 $validation = Signer::validation()
  ->withPdfContent(file_get_contents('/tmp/input.pdf'))
- ->enableTrustChainValidation('/etc/ssl/certs/ca-certificates.crt') // optional; if omitted, tries the system default bundle
+ ->enableTrustChainValidation('/etc/ssl/certs/ca-certificates.crt') // optional; if omitted, discovers the configured or system CA bundle
  ->validate();
 
 foreach ($validation->entries as $entry) {
  var_dump($entry->trustValid); // true|false|null
 }
 ```
+
+For general chain validation, an explicit signing trust store takes precedence. Without one, the PHP setting `openssl.cafile` is authoritative when nonempty; otherwise the library discovers a system/default CA bundle. A missing, unreadable or unusable explicitly selected bundle causes trust validation to fail rather than silently widening trust to another set of CAs. PHP's CA file may be configured for TLS, not document signing: supply a dedicated signing trust store when those trust policies differ.
 
 ### 9.2) Validation with Brazil policy mode (br-iti)
 
@@ -686,7 +728,7 @@ $validation = Signer::validation()
 `withBrazilPolicy(...)` trust store precedence:
 
 - If `trustStorePath` is provided, it is used directly.
-- If `trustStorePath` is `null`, the library automatically builds/updates a local cached ICP-Brasil bundle and uses it.
+- If `trustStorePath` is `null`, the library automatically builds/updates a local cached ICP-Brasil bundle and uses it. An unchanged aggregate is reused when its bytes match the bundle reconstructed from the available anchor files, even if the aggregate cannot be rewritten. If a different bundle is required but cannot be written, validation fails. General CA bundles are never substituted for the Brazil-policy bundle.
 
 If `trustStorePath` is `null`, `br-iti` mode builds an ICP-Brasil trust anchors bundle automatically in local cache:
 

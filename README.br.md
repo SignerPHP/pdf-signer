@@ -100,6 +100,46 @@ $signedPdf = Signer::signer()
  ->sign();
 ```
 
+#### Arquivos `.pfx` antigos (RC2-40 / 3DES)
+
+O OpenSSL 3 e versões posteriores movem para o provider legado as cifras usadas por muitas exportações antigas de `.pfx` (por exemplo `pbeWithSHA1And40BitRC2-CBC`, o padrão antigo do Windows), e esse provider vem desligado. Um arquivo assim falha com `Could not decode PKCS#12 certificate: ... unsupported` mesmo com a senha certa. Reexporte-o uma vez com algoritmos modernos:
+
+Use um executável OpenSSL 3 ou posterior nos dois comandos (não LibreSSL). Se necessário, defina `OPENSSL_BIN` com seu caminho absoluto antes de executar este exemplo Bash; no macOS com Homebrew, use `export OPENSSL_BIN="$(brew --prefix openssl@3)/bin/openssl"` se o OpenSSL 3 estiver instalado.
+
+```bash
+(
+  set -eu
+  openssl_bin="${OPENSSL_BIN:-openssl}"
+  if ! "$openssl_bin" version | grep -Eq '^OpenSSL ([3-9]|[1-9][0-9]+)\.'; then
+    echo "OpenSSL 3 or later is required; set OPENSSL_BIN to its executable." >&2
+    exit 1
+  fi
+  umask 077
+  pem=$(mktemp)
+  trap 'rm -f "$pem"' EXIT
+  trap 'exit 1' HUP INT TERM
+  "$openssl_bin" pkcs12 -legacy -in antigo.pfx -out "$pem"
+  "$openssl_bin" pkcs12 -export -in "$pem" -out novo.pfx -keypbe AES-256-CBC -certpbe AES-256-CBC -macalg sha256
+)
+```
+
+O exemplo Bash criptografa a chave intermediária e remove o arquivo temporário ao sair. Use senhas fortes quando solicitado.
+
+Como alternativa, um administrador pode habilitar o provider legado para o PHP por meio de `OPENSSL_CONF`. Isso habilita algoritmos legados para todo o processo; prefira reexportar o arquivo:
+
+```ini
+openssl_conf = openssl_init
+[openssl_init]
+providers = provider_sect
+[provider_sect]
+default = default_sect
+legacy = legacy_sect
+[default_sect]
+activate = 1
+[legacy_sect]
+activate = 1
+```
+
 #### Certificados em nuvem pelo IntegraICP
 
 O adaptador IntegraICP v3 oferece autorização S256, consulta de provedores, descoberta do certificado autorizado e assinatura RAW pelos contratos de assinatura remota. Consulte o [guia de integração](docs/integraicp.md) para o exemplo completo e os requisitos de produção.
@@ -530,13 +570,15 @@ use SignerPHP\PdfSigner\Presentation\Signer;
 
 $validation = Signer::validation()
  ->withPdfContent(file_get_contents('/tmp/input.pdf'))
- ->enableTrustChainValidation('/etc/ssl/certs/ca-certificates.crt') // opcional; se omitido tenta bundle padrão do sistema
+ ->enableTrustChainValidation('/etc/ssl/certs/ca-certificates.crt') // opcional; se omitido busca o bundle de CAs configurado ou do sistema
  ->validate();
 
 foreach ($validation->entries as $entry) {
  var_dump($entry->trustValid); // true|false|null
 }
 ```
+
+Na validação geral da cadeia, a trust store de assinatura informada explicitamente tem precedência. Sem ela, a configuração PHP `openssl.cafile` é usada como fonte de confiança quando não vazia; caso contrário, a biblioteca busca um bundle de CAs do sistema. Se o bundle selecionado explicitamente estiver ausente, ilegível ou inutilizável, a validação de confiança falha em vez de ampliar silenciosamente o conjunto de CAs confiáveis. O arquivo de CAs do PHP pode estar configurado para TLS, e não para assinatura de documentos: informe uma trust store específica para assinatura quando essas políticas de confiança forem diferentes.
 
 ### 9.2) Validação no modo política Brasil (br-iti)
 
@@ -554,7 +596,7 @@ $validation = Signer::validation()
 Precedência do trust store no `withBrazilPolicy(...)`:
 
 - Se `trustStorePath` for informado, ele é usado diretamente.
-- Se `trustStorePath` for `null`, a lib monta/atualiza automaticamente um bundle ICP-Brasil em cache local e usa esse bundle.
+- Se `trustStorePath` for `null`, a lib monta/atualiza automaticamente um bundle ICP-Brasil em cache local e usa esse bundle. O agregado inalterado é reutilizado quando seus bytes correspondem ao bundle reconstruído a partir dos arquivos de âncoras disponíveis, mesmo sem permissão para regravá-lo. Se for necessário um bundle diferente e não for possível gravá-lo, a validação falha. Bundles genéricos de CAs nunca substituem o bundle da política Brasil.
 
 Se `trustStorePath` for `null`, o modo `br-iti` monta automaticamente um bundle de trust anchors da ICP-Brasil em cache local:
 
