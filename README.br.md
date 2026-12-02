@@ -104,15 +104,22 @@ $signedPdf = Signer::signer()
 
 O OpenSSL 3 e versões posteriores movem para o provider legado as cifras usadas por muitas exportações antigas de `.pfx` (por exemplo `pbeWithSHA1And40BitRC2-CBC`, o padrão antigo do Windows), e esse provider vem desligado. Um arquivo assim falha com `Could not decode PKCS#12 certificate: ... unsupported` mesmo com a senha certa. Reexporte-o uma vez com algoritmos modernos:
 
+Use um executável OpenSSL 3 ou posterior nos dois comandos (não LibreSSL). Se necessário, defina `OPENSSL_BIN` com seu caminho absoluto antes de executar este exemplo Bash; no macOS com Homebrew, use `export OPENSSL_BIN="$(brew --prefix openssl@3)/bin/openssl"` se o OpenSSL 3 estiver instalado.
+
 ```bash
 (
   set -eu
+  openssl_bin="${OPENSSL_BIN:-openssl}"
+  if ! "$openssl_bin" version | grep -Eq '^OpenSSL ([3-9]|[1-9][0-9]+)\.'; then
+    echo "OpenSSL 3 or later is required; set OPENSSL_BIN to its executable." >&2
+    exit 1
+  fi
   umask 077
   pem=$(mktemp)
   trap 'rm -f "$pem"' EXIT
   trap 'exit 1' HUP INT TERM
-  openssl pkcs12 -legacy -in antigo.pfx -out "$pem"
-  openssl pkcs12 -export -in "$pem" -out novo.pfx -keypbe AES-256-CBC -certpbe AES-256-CBC -macalg sha256
+  "$openssl_bin" pkcs12 -legacy -in antigo.pfx -out "$pem"
+  "$openssl_bin" pkcs12 -export -in "$pem" -out novo.pfx -keypbe AES-256-CBC -certpbe AES-256-CBC -macalg sha256
 )
 ```
 
