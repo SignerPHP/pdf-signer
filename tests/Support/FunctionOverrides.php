@@ -15,6 +15,8 @@ final class NativeFunctionOverrideState
     /** @var array<string, string>|null */
     public static ?array $certificateLocations = null;
 
+    public static ?string $failFilePutContentsPath = null;
+
     public static bool $forceOpensslSignFailure = false;
 
     public static bool $forceOpensslPublicKeyFailure = false;
@@ -56,6 +58,15 @@ function is_file(string $filename): bool
     }
 
     return \is_file($filename);
+}
+
+function file_put_contents(string $filename, mixed $data, int $flags = 0, mixed $context = null): int|false
+{
+    if ($filename === NativeFunctionOverrideState::$failFilePutContentsPath) {
+        return false;
+    }
+
+    return \file_put_contents($filename, $data, $flags, $context);
 }
 
 function openssl_get_cert_locations(): array
