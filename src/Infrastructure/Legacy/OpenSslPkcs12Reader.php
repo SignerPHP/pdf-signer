@@ -4,9 +4,6 @@ declare(strict_types=1);
 
 namespace SignerPHP\PdfSigner\Infrastructure\Legacy;
 
-use phpseclib4\Crypt\Common\PrivateKey;
-use phpseclib4\File\PFX;
-use phpseclib4\File\X509;
 use SignerPHP\PdfSigner\Domain\Exception\InvalidCertificateException;
 
 /**
@@ -14,8 +11,10 @@ use SignerPHP\PdfSigner\Domain\Exception\InvalidCertificateException;
  *
  * @internal
  */
-final class OpenSslPkcs12Reader
+final readonly class OpenSslPkcs12Reader
 {
+    public function __construct(private bool $allowLegacyPkcs12 = false) {}
+
     /** @return array{cert: string, pkey: string, extracerts?: list<string>} */
     public function read(#[\SensitiveParameter] string $content, #[\SensitiveParameter] string $password): array
     {
@@ -31,17 +30,22 @@ final class OpenSslPkcs12Reader
         // Never retry MAC/password failures. Independently authenticate the
         // original archive before passing it to the compatibility decoder.
         if (self::canRetry($errors)) {
-            try {
-                $legacyBundle = $this->readLegacy($content, $password);
-                if ($legacyBundle !== null) {
-                    return $legacyBundle;
+            if ($this->allowLegacyPkcs12) {
+                try {
+                    $legacyBundle = (new LegacyPkcs12Reader)->read($content, $password);
+                    if ($legacyBundle !== null) {
+                        return $legacyBundle;
+                    }
+                } finally {
+                    self::drainErrors();
                 }
-            } finally {
-                self::drainErrors();
             }
 
-            $message .= '. The file probably uses a legacy encryption algorithm that could not be imported. '
-                .'Re-export the PKCS#12 with modern encryption using the instructions in the README.';
+            $message .= '. The file probably uses a legacy encryption algorithm. ';
+            if (! $this->allowLegacyPkcs12) {
+                $message .= 'Legacy PKCS#12 compatibility is disabled; enable it explicitly or re-export the archive. ';
+            }
+            $message .= 'See the README for compatibility limits and modern re-export instructions.';
         }
 
         throw new InvalidCertificateException($message);
@@ -61,61 +65,6 @@ final class OpenSslPkcs12Reader
         }
 
         return $unsupported;
-    }
-
-    /** @return array{cert: string, pkey: string, extracerts: list<string>}|null */
-    private function readLegacy(#[\SensitiveParameter] string $content, #[\SensitiveParameter] string $password): ?array
-    {
-        try {
-            if (! (new Pkcs12MacVerifier)->verify($content, $password)) {
-                return null;
-            }
-
-            $archive = PFX::load($content, $password);
-
-            $keys = $archive->getPrivateKeys();
-            if (count($keys) !== 1 || ! $keys[0] instanceof PrivateKey) {
-                return null;
-            }
-
-            $privateKey = $keys[0]->withPassword(null)->toString('PKCS8');
-            $key = openssl_pkey_get_private($privateKey);
-            if ($key === false) {
-                return null;
-            }
-
-            $certificates = [];
-            foreach ($archive->getCertificates() as $certificate) {
-                if (! $certificate instanceof X509) {
-                    return null;
-                }
-
-                // Keep the original certificate encoding, including its signature.
-                $der = $certificate->getEncoded();
-                $certificates[hash('sha256', $der)] = "-----BEGIN CERTIFICATE-----\n"
-                    .chunk_split(base64_encode($der), 64, "\n")
-                    ."-----END CERTIFICATE-----\n";
-            }
-
-            $leaf = null;
-            $chain = [];
-            foreach ($certificates as $certificate) {
-                if (openssl_x509_check_private_key($certificate, $key)) {
-                    if ($leaf !== null) {
-                        return null;
-                    }
-                    $leaf = $certificate;
-                } else {
-                    $chain[] = $certificate;
-                }
-            }
-
-            return $leaf === null ? null : ['cert' => $leaf, 'pkey' => $privateKey, 'extracerts' => $chain];
-        } catch (\Throwable) {
-            // Malformed archives may raise parser or crypto errors. Do not attach
-            // those exceptions, which can include sensitive key material.
-            return null;
-        }
     }
 
     /** @return list<string> */

@@ -9,6 +9,7 @@ use SignerPHP\PdfSigner\Application\DTO\CertificateCredentialsDto;
 use SignerPHP\PdfSigner\Domain\Exception\InvalidCertificateException;
 use SignerPHP\PdfSigner\Infrastructure\Legacy\LegacyFunctionOverrideState;
 use SignerPHP\PdfSigner\Infrastructure\Legacy\OpenSslCertificateValidator;
+use SignerPHP\PdfSigner\Infrastructure\Legacy\OpenSslPkcs12Reader;
 
 final class OpenSslCertificateValidatorTest extends TestCase
 {
@@ -43,10 +44,22 @@ final class OpenSslCertificateValidatorTest extends TestCase
         }
     }
 
+    public function test_native_only_default_preserves_openssl_cipher_policy(): void
+    {
+        $content = (string) file_get_contents(__DIR__.'/../Fixtures/pkcs12/legacy-rc2-40.pfx');
+        $bundle = [];
+        if (openssl_pkcs12_read($content, $bundle, 'legacy')) {
+            self::markTestSkipped('The native OpenSSL reader supports this fixture.');
+        }
+
+        $this->expectException(InvalidCertificateException::class);
+        (new OpenSslCertificateValidator)->validate(CertificateCredentialsDto::fromContent($content, 'legacy'));
+    }
+
     public function test_validate_reads_legacy_pkcs12_encryption(): void
     {
         $content = (string) file_get_contents(__DIR__.'/../Fixtures/pkcs12/legacy-rc2-40.pfx');
-        $verified = (new OpenSslCertificateValidator)->validate(CertificateCredentialsDto::fromContent($content, 'legacy'));
+        $verified = (new OpenSslCertificateValidator(new OpenSslPkcs12Reader(true)))->validate(CertificateCredentialsDto::fromContent($content, 'legacy'));
 
         self::assertSame('SignerPHP legacy RC2 fixture', $verified->parsed['subject']['CN']);
         self::assertTrue(openssl_x509_check_private_key($verified->bundle['cert'], $verified->bundle['pkey']));
@@ -56,7 +69,7 @@ final class OpenSslCertificateValidatorTest extends TestCase
     {
         $content = (string) file_get_contents(__DIR__.'/../Fixtures/pkcs12/legacy-rc2-40.pfx');
         $this->expectException(InvalidCertificateException::class);
-        (new OpenSslCertificateValidator)->validate(CertificateCredentialsDto::fromContent($content, 'incorrect'));
+        (new OpenSslCertificateValidator(new OpenSslPkcs12Reader(true)))->validate(CertificateCredentialsDto::fromContent($content, 'incorrect'));
     }
 
     public function test_validate_rejects_a_legacy_archive_with_a_tampered_mac(): void
@@ -68,7 +81,7 @@ final class OpenSslCertificateValidatorTest extends TestCase
         $content[$macSaltOffset] = chr(ord($content[$macSaltOffset]) ^ 1);
 
         $this->expectException(InvalidCertificateException::class);
-        (new OpenSslCertificateValidator)->validate(CertificateCredentialsDto::fromContent($content, 'legacy'));
+        (new OpenSslCertificateValidator(new OpenSslPkcs12Reader(true)))->validate(CertificateCredentialsDto::fromContent($content, 'legacy'));
     }
 
     public function test_validate_does_not_blame_legacy_encryption_for_a_wrong_password(): void
