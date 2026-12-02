@@ -130,7 +130,8 @@ jobs:
         run: composer tests
 
   tests-openssl-4:
-    # No Linux distribution ships OpenSSL 4 yet; Homebrew's php formula links openssl@4.
+    # Homebrew's php@8.5 formula links openssl@4 and satisfies the locked test tooling.
+    # Pin the PHP minor instead of ignoring dependency constraints.
     # The tests also shell out to `openssl`, so the OpenSSL 4 CLI goes first in PATH
     # (the macOS /usr/bin/openssl is LibreSSL).
     name: Tests (OpenSSL 4, Homebrew PHP)
@@ -141,9 +142,9 @@ jobs:
 
       - name: Install PHP, OpenSSL 4, Composer and qpdf
         run: |
-          brew install php openssl@4 composer qpdf
+          brew install php@8.5 openssl@4 composer qpdf
           echo "$(brew --prefix openssl@4)/bin" >> "$GITHUB_PATH"
-          echo "$(brew --prefix php)/bin" >> "$GITHUB_PATH"
+          echo "$(brew --prefix php@8.5)/bin" >> "$GITHUB_PATH"
 
       - name: Check OpenSSL versions
         run: |
@@ -152,7 +153,7 @@ jobs:
           openssl version | grep '^OpenSSL 4'
 
       - name: Install dependencies
-        run: composer install --prefer-dist --no-interaction --no-progress
+        run: php "$(brew --prefix composer)/bin/composer" install --prefer-dist --no-interaction --no-progress
 
       - name: Run test suite
         run: php -d memory_limit=-1 vendor/bin/pest --configuration phpunit.xml tests
