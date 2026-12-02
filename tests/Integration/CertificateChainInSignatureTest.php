@@ -78,6 +78,28 @@ final class CertificateChainInSignatureTest extends TestCase
         ];
     }
 
+    public function test_legacy_pkcs12_signature_preserves_the_chain(): void
+    {
+        if (! preg_match('/^OpenSSL [34]\\./', (string) shell_exec('openssl version 2>&1'))) {
+            self::markTestSkipped('Generating a legacy PKCS#12 fixture requires the OpenSSL 3+ CLI.');
+        }
+
+        $d = escapeshellarg(self::$dir);
+        exec("cd $d && openssl pkcs12 -export -legacy -keypbe PBE-SHA1-3DES -certpbe PBE-SHA1-RC2-40 -inkey leaf.key -in leaf.crt -certfile chain.pem -passout pass:secret -out legacy.pfx 2>&1", $output, $exitCode);
+        self::assertSame(0, $exitCode, implode("\n", $output));
+
+        $pdf = $this->signedPdf('legacy.pfx');
+        self::assertSame(['Chain-Test-Intermediate', 'Chain-Test-Root', 'Chain-Test-Signer'], $this->embeddedSubjects($pdf));
+        $validation = Signer::validation()
+            ->withPdfContent($pdf)
+            ->enableTrustChainValidation(self::$dir.'/root.crt')
+            ->validate();
+
+        self::assertTrue($validation->entries[0]->cryptoValid, (string) $validation->entries[0]->reason);
+        self::assertTrue($validation->entries[0]->trustValid, (string) $validation->entries[0]->reason);
+        self::assertTrue($validation->allValid);
+    }
+
     public function test_assembler_accepts_pem_bundles_and_deduplicates_the_same_der(): void
     {
         $leaf = (string) file_get_contents(self::$dir.'/leaf.crt');

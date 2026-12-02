@@ -43,23 +43,32 @@ final class OpenSslCertificateValidatorTest extends TestCase
         }
     }
 
-    public function test_validate_explains_legacy_pkcs12_encryption(): void
+    public function test_validate_reads_legacy_pkcs12_encryption(): void
     {
-        // Self-signed throwaway key, exported by LibreSSL with pbeWithSHA1And40BitRC2-CBC (password "legacy").
         $content = (string) file_get_contents(__DIR__.'/../Fixtures/pkcs12/legacy-rc2-40.pfx');
-        $bundle = [];
-        if (openssl_pkcs12_read($content, $bundle, 'legacy')) {
-            self::markTestSkipped('This PHP build reads RC2-40 PKCS#12 (OpenSSL 1.1 or the legacy provider is enabled).');
-        }
+        $verified = (new OpenSslCertificateValidator)->validate(CertificateCredentialsDto::fromContent($content, 'legacy'));
 
-        try {
-            (new OpenSslCertificateValidator)->validate(new CertificateCredentialsDto(null, 'legacy', $content));
-            self::fail('Expected InvalidCertificateException.');
-        } catch (InvalidCertificateException $exception) {
-            self::assertStringStartsWith('Could not decode PKCS#12 certificate: error:', $exception->getMessage());
-            self::assertStringContainsString('legacy encryption algorithm', $exception->getMessage());
-            self::assertStringContainsString('OPENSSL_CONF', $exception->getMessage());
-        }
+        self::assertSame('SignerPHP legacy RC2 fixture', $verified->parsed['subject']['CN']);
+        self::assertTrue(openssl_x509_check_private_key($verified->bundle['cert'], $verified->bundle['pkey']));
+    }
+
+    public function test_validate_rejects_incorrect_legacy_pkcs12_password(): void
+    {
+        $content = (string) file_get_contents(__DIR__.'/../Fixtures/pkcs12/legacy-rc2-40.pfx');
+        $this->expectException(InvalidCertificateException::class);
+        (new OpenSslCertificateValidator)->validate(CertificateCredentialsDto::fromContent($content, 'incorrect'));
+    }
+
+    public function test_validate_rejects_a_legacy_archive_with_a_tampered_mac(): void
+    {
+        $content = (string) file_get_contents(__DIR__.'/../Fixtures/pkcs12/legacy-rc2-40.pfx');
+        // The final sequence of this fixture is the SHA-1 MacData. Flip the last
+        // byte of the eight-byte MAC salt, not the encrypted certificate data.
+        $macSaltOffset = strlen($content) - 5;
+        $content[$macSaltOffset] = chr(ord($content[$macSaltOffset]) ^ 1);
+
+        $this->expectException(InvalidCertificateException::class);
+        (new OpenSslCertificateValidator)->validate(CertificateCredentialsDto::fromContent($content, 'legacy'));
     }
 
     public function test_validate_does_not_blame_legacy_encryption_for_a_wrong_password(): void

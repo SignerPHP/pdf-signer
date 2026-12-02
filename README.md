@@ -104,7 +104,9 @@ $signedPdf = Signer::signer()
 
 #### Older `.pfx` files (RC2-40 / 3DES)
 
-OpenSSL 3 and later move the ciphers used by many older `.pfx` exports (for example `pbeWithSHA1And40BitRC2-CBC`, the old Windows default) to the legacy provider, which is off by default. Such a file fails with `Could not decode PKCS#12 certificate: ... unsupported` even with the right password. Either re-export it once with modern algorithms:
+OpenSSL 3 and later disable some encryption algorithms used by older PKCS#12 exports, such as RC2-40. The signer first uses PHP's native PKCS#12 reader. After an unsupported-cipher failure (not a MAC or password failure), it can import an authenticated legacy archive in memory through phpseclib. No external executable or global provider configuration is required for this compatibility path.
+
+The compatibility path requires a valid SHA-1 or SHA-2 MAC, at most 1,000,000 MAC iterations, and an ASCII password of at most 31 bytes (excluding NUL), reflecting the current phpseclib PKCS#12 KDF limitations. These limits do not apply to the native reader. If the compatibility reader cannot import the archive, re-export it using modern encryption with OpenSSL 3 or later. The following Bash example uses an encrypted intermediate and removes it even if conversion fails:
 
 Use an OpenSSL 3 or later executable for both commands (not LibreSSL). If needed, set `OPENSSL_BIN` to its absolute path before running this Bash example; on macOS with Homebrew, use `export OPENSSL_BIN="$(brew --prefix openssl@3)/bin/openssl"` if OpenSSL 3 is installed.
 
@@ -125,22 +127,7 @@ Use an OpenSSL 3 or later executable for both commands (not LibreSSL). If needed
 )
 ```
 
-The Bash example encrypts the intermediate key and removes the temporary file on exit. Use strong passphrases when prompted.
-
-Alternatively, an administrator can enable the legacy provider for PHP through `OPENSSL_CONF`. This enables legacy algorithms for the entire process; prefer re-exporting the archive:
-
-```ini
-openssl_conf = openssl_init
-[openssl_init]
-providers = provider_sect
-[provider_sect]
-default = default_sect
-legacy = legacy_sect
-[default_sect]
-activate = 1
-[legacy_sect]
-activate = 1
-```
+Use strong passphrases when prompted. No global OpenSSL provider configuration change is needed.
 
 ### External signing lifecycle
 

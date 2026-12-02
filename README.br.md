@@ -102,7 +102,9 @@ $signedPdf = Signer::signer()
 
 #### Arquivos `.pfx` antigos (RC2-40 / 3DES)
 
-O OpenSSL 3 e versões posteriores movem para o provider legado as cifras usadas por muitas exportações antigas de `.pfx` (por exemplo `pbeWithSHA1And40BitRC2-CBC`, o padrão antigo do Windows), e esse provider vem desligado. Um arquivo assim falha com `Could not decode PKCS#12 certificate: ... unsupported` mesmo com a senha certa. Reexporte-o uma vez com algoritmos modernos:
+O OpenSSL 3 e versões posteriores desabilitam alguns algoritmos de criptografia usados em exportações PKCS#12 antigas, como RC2-40. O assinador usa primeiro o leitor PKCS#12 nativo do PHP. Após uma falha de cifra não suportada (e não uma falha de MAC ou senha), pode importar um arquivo legado autenticado em memória com phpseclib. Esse caminho de compatibilidade não requer executáveis externos nem configuração global de providers.
+
+O caminho de compatibilidade exige MAC SHA-1 ou SHA-2 válido, até 1.000.000 de iterações de MAC e senha ASCII de até 31 bytes (sem NUL), devido às limitações atuais da KDF PKCS#12 do phpseclib. Esses limites não se aplicam ao leitor nativo. Se o leitor de compatibilidade não conseguir importar o arquivo, reexporte-o usando criptografia moderna com o OpenSSL 3 ou posterior. O exemplo Bash abaixo usa um arquivo intermediário criptografado e o remove mesmo em caso de falha:
 
 Use um executável OpenSSL 3 ou posterior nos dois comandos (não LibreSSL). Se necessário, defina `OPENSSL_BIN` com seu caminho absoluto antes de executar este exemplo Bash; no macOS com Homebrew, use `export OPENSSL_BIN="$(brew --prefix openssl@3)/bin/openssl"` se o OpenSSL 3 estiver instalado.
 
@@ -123,22 +125,7 @@ Use um executável OpenSSL 3 ou posterior nos dois comandos (não LibreSSL). Se 
 )
 ```
 
-O exemplo Bash criptografa a chave intermediária e remove o arquivo temporário ao sair. Use senhas fortes quando solicitado.
-
-Como alternativa, um administrador pode habilitar o provider legado para o PHP por meio de `OPENSSL_CONF`. Isso habilita algoritmos legados para todo o processo; prefira reexportar o arquivo:
-
-```ini
-openssl_conf = openssl_init
-[openssl_init]
-providers = provider_sect
-[provider_sect]
-default = default_sect
-legacy = legacy_sect
-[default_sect]
-activate = 1
-[legacy_sect]
-activate = 1
-```
+Use senhas fortes quando solicitado. Não é necessário alterar globalmente a configuração de providers do OpenSSL.
 
 #### Certificados em nuvem pelo IntegraICP
 
