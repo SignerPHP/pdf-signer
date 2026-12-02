@@ -105,10 +105,20 @@ $signedPdf = Signer::signer()
 O OpenSSL 3 e versões posteriores movem para o provider legado as cifras usadas por muitas exportações antigas de `.pfx` (por exemplo `pbeWithSHA1And40BitRC2-CBC`, o padrão antigo do Windows), e esse provider vem desligado. Um arquivo assim falha com `Could not decode PKCS#12 certificate: ... unsupported` mesmo com a senha certa. Reexporte-o uma vez com algoritmos modernos:
 
 ```bash
-openssl pkcs12 -legacy -in antigo.pfx -out tmp.pem -nodes && openssl pkcs12 -export -in tmp.pem -out novo.pfx && rm tmp.pem
+(
+  set -eu
+  umask 077
+  pem=$(mktemp)
+  trap 'rm -f "$pem"' EXIT
+  trap 'exit 1' HUP INT TERM
+  openssl pkcs12 -legacy -in antigo.pfx -out "$pem"
+  openssl pkcs12 -export -in "$pem" -out novo.pfx -keypbe AES-256-CBC -certpbe AES-256-CBC -macalg sha256
+)
 ```
 
-ou habilite o provider legado para o PHP com uma configuração do OpenSSL passada em `OPENSSL_CONF`:
+O exemplo Bash criptografa a chave intermediária e remove o arquivo temporário ao sair. Use senhas fortes quando solicitado.
+
+Como alternativa, um administrador pode habilitar o provider legado para o PHP por meio de `OPENSSL_CONF`. Isso habilita algoritmos legados para todo o processo; prefira reexportar o arquivo:
 
 ```ini
 openssl_conf = openssl_init

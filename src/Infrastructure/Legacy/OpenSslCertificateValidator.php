@@ -70,10 +70,8 @@ final class OpenSslCertificateValidator implements CertificateValidatorInterface
         foreach ($errors as $error) {
             if (str_contains($error, ':unsupported') || str_contains($error, 'unknown cipher')) {
                 return $message.'. The file probably uses a legacy encryption algorithm (such as RC2-40 or 3DES) that'
-                    .' OpenSSL 3 and later disable by default. Re-export it with modern algorithms, for example'
-                    .' `openssl pkcs12 -legacy -in old.pfx -out tmp.pem -nodes` followed by'
-                    .' `openssl pkcs12 -export -in tmp.pem -out new.pfx` (then delete tmp.pem), or enable the OpenSSL'
-                    .' legacy provider for PHP through OPENSSL_CONF.';
+                    .' OpenSSL 3 and later disable by default. Re-export it with modern encryption using the'
+                    .' instructions in the README, or explicitly configure the legacy provider for PHP through OPENSSL_CONF.';
             }
         }
 

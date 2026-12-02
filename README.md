@@ -107,10 +107,20 @@ $signedPdf = Signer::signer()
 OpenSSL 3 and later move the ciphers used by many older `.pfx` exports (for example `pbeWithSHA1And40BitRC2-CBC`, the old Windows default) to the legacy provider, which is off by default. Such a file fails with `Could not decode PKCS#12 certificate: ... unsupported` even with the right password. Either re-export it once with modern algorithms:
 
 ```bash
-openssl pkcs12 -legacy -in old.pfx -out tmp.pem -nodes && openssl pkcs12 -export -in tmp.pem -out new.pfx && rm tmp.pem
+(
+  set -eu
+  umask 077
+  pem=$(mktemp)
+  trap 'rm -f "$pem"' EXIT
+  trap 'exit 1' HUP INT TERM
+  openssl pkcs12 -legacy -in old.pfx -out "$pem"
+  openssl pkcs12 -export -in "$pem" -out new.pfx -keypbe AES-256-CBC -certpbe AES-256-CBC -macalg sha256
+)
 ```
 
-or enable the legacy provider for PHP with an OpenSSL config passed through `OPENSSL_CONF`:
+The Bash example encrypts the intermediate key and removes the temporary file on exit. Use strong passphrases when prompted.
+
+Alternatively, an administrator can enable the legacy provider for PHP through `OPENSSL_CONF`. This enables legacy algorithms for the entire process; prefer re-exporting the archive:
 
 ```ini
 openssl_conf = openssl_init
