@@ -437,6 +437,24 @@ final class OpenSslSignatureTrustVerifierTest extends TestCase
         }
     }
 
+    public function test_missing_configured_ca_file_does_not_fall_back_to_system_bundle(): void
+    {
+        $pki = $this->chainFixture();
+
+        try {
+            NativeFunctionOverrideState::$certificateLocations = ['ini_cafile' => $pki['dir'].'/missing.pem'];
+            $verifier = new OpenSslSignatureTrustVerifier($pki['collector']);
+            $result = $verifier->verify($pki['signatureHex'], new SignatureValidationOptionsDto(checkTrustChain: true));
+            self::assertFalse($result->valid);
+            self::assertStringContainsString('No trust store found', (string) $result->message);
+
+            $result = $verifier->verify($pki['signatureHex'], new SignatureValidationOptionsDto(checkTrustChain: true, trustStorePath: $pki['dir'].'/root.crt'));
+            self::assertTrue($result->valid, (string) $result->message);
+        } finally {
+            exec('rm -rf '.escapeshellarg($pki['dir']));
+        }
+    }
+
     public function test_brazil_policy_does_not_fall_back_to_general_trust_store(): void
     {
         $pki = $this->chainFixture();

@@ -702,13 +702,15 @@ use SignerPHP\PdfSigner\Presentation\Signer;
 
 $validation = Signer::validation()
  ->withPdfContent(file_get_contents('/tmp/input.pdf'))
- ->enableTrustChainValidation('/etc/ssl/certs/ca-certificates.crt') // optional; if omitted, tries the system default bundle
+ ->enableTrustChainValidation('/etc/ssl/certs/ca-certificates.crt') // optional; if omitted, discovers the configured or system CA bundle
  ->validate();
 
 foreach ($validation->entries as $entry) {
  var_dump($entry->trustValid); // true|false|null
 }
 ```
+
+For general chain validation, an explicit signing trust store takes precedence. Without one, the PHP setting `openssl.cafile` is authoritative when nonempty; otherwise the library discovers a system/default CA bundle. A missing, unreadable or unusable explicitly selected bundle causes trust validation to fail rather than silently widening trust to another set of CAs. PHP's CA file may be configured for TLS, not document signing: supply a dedicated signing trust store when those trust policies differ.
 
 ### 9.2) Validation with Brazil policy mode (br-iti)
 
@@ -726,7 +728,7 @@ $validation = Signer::validation()
 `withBrazilPolicy(...)` trust store precedence:
 
 - If `trustStorePath` is provided, it is used directly.
-- If `trustStorePath` is `null`, the library automatically builds/updates a local cached ICP-Brasil bundle and uses it.
+- If `trustStorePath` is `null`, the library automatically builds/updates a local cached ICP-Brasil bundle and uses it. An unchanged aggregate is reused when its bytes match the bundle reconstructed from the available anchor files, even if the aggregate cannot be rewritten. If a different bundle is required but cannot be written, validation fails. General CA bundles are never substituted for the Brazil-policy bundle.
 
 If `trustStorePath` is `null`, `br-iti` mode builds an ICP-Brasil trust anchors bundle automatically in local cache:
 

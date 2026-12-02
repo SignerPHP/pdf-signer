@@ -98,6 +98,7 @@ final readonly class OpenSslSignatureTrustVerifier implements TimeAwareSignature
         $locations = openssl_get_cert_locations();
         $configuredFile = $locations['ini_cafile'] ?? '';
         if ($configuredFile !== '') {
+            // An administrator's explicit CA configuration is authoritative; do not widen trust on failure.
             return is_file($configuredFile) ? $configuredFile : null;
         }
 
