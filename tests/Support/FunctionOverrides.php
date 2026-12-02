@@ -12,6 +12,9 @@ final class NativeFunctionOverrideState
 
     public static bool $forceIsFileFalse = false;
 
+    /** @var array<string, string>|null */
+    public static ?array $certificateLocations = null;
+
     public static bool $forceOpensslSignFailure = false;
 
     public static bool $forceOpensslPublicKeyFailure = false;
@@ -53,6 +56,11 @@ function is_file(string $filename): bool
     }
 
     return \is_file($filename);
+}
+
+function openssl_get_cert_locations(): array
+{
+    return NativeFunctionOverrideState::$certificateLocations ?? \openssl_get_cert_locations();
 }
 
 function openssl_sign(string $data, string &$signature, mixed $private_key, mixed $algorithm = OPENSSL_ALGO_SHA1): bool
