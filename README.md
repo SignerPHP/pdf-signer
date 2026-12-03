@@ -104,9 +104,11 @@ $signedPdf = Signer::signer()
 
 #### Older `.pfx` files (RC2-40 / 3DES)
 
-OpenSSL 3 and later disable some encryption algorithms used by older PKCS#12 exports, such as RC2-40. The signer first uses PHP's native PKCS#12 reader. After an unsupported-cipher failure (not a MAC or password failure), it can import an authenticated legacy archive in memory through phpseclib. No external executable or global provider configuration is required for this compatibility path.
+OpenSSL 3 and later disable some encryption algorithms used by older PKCS#12 exports, such as RC2-40. By default the signer uses only PHP's native PKCS#12 reader and respects the process's OpenSSL provider configuration. Applications that deliberately permit legacy imports can use `Signer::signer(allowLegacyPkcs12: true)` instead of `Signer::signer()`, or pass `--allow-legacy-pkcs12` to `bin/signer-sign`. Only a native unsupported-cipher failure can trigger the fallback, never a MAC/password failure. No external executable or global provider configuration is needed.
 
-The compatibility path requires a valid SHA-1 or SHA-2 MAC, at most 1,000,000 MAC iterations, and an ASCII password of at most 31 bytes (excluding NUL), reflecting the current phpseclib PKCS#12 KDF limitations. These limits do not apply to the native reader. If the compatibility reader cannot import the archive, re-export it using modern encryption with OpenSSL 3 or later. The following Bash example uses an encrypted intermediate and removes it even if conversion fails:
+The opt-in path is restricted to authenticated PKCS#12 archives with SHA-1/SHA-2 MACs, SHA-1 PBE with RC2-40/128 or two-/three-key 3DES, a single shrouded PKCS#8 private key and X.509 certificate bags. It accepts at most 256 KiB, eight safe contents, 32 bags, and a total budget of 1,000,000 KDF hash rounds shared by the MAC, keys and IVs; nested bags and other algorithms are not supported. ASCII passwords up to 31 bytes without NUL are supported due to phpseclib's current PKCS#12 KDF limitations. These limits apply only to the additional compatibility decoder, not to native OpenSSL processing. Applications accepting untrusted credentials should also enforce their own request/worker resource limits.
+
+Prefer modern encryption for new exports. For archives outside this profile or deployments that require native-only import, re-export using OpenSSL 3 or later. The following Bash example uses an encrypted intermediate and removes it even if conversion fails:
 
 Use an OpenSSL 3 or later executable for both commands (not LibreSSL). If needed, set `OPENSSL_BIN` to its absolute path before running this Bash example; on macOS with Homebrew, use `export OPENSSL_BIN="$(brew --prefix openssl@3)/bin/openssl"` if OpenSSL 3 is installed.
 
