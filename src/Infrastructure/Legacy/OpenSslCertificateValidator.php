@@ -11,6 +11,8 @@ use SignerPHP\PdfSigner\Domain\ValueObject\VerifiedCertificate;
 
 final class OpenSslCertificateValidator implements CertificateValidatorInterface
 {
+    public function __construct(private readonly OpenSslPkcs12Reader $reader = new OpenSslPkcs12Reader) {}
+
     public function validate(CertificateCredentialsDto $credentials): VerifiedCertificate
     {
         $content = $credentials->certificateContent;
@@ -26,19 +28,7 @@ final class OpenSslCertificateValidator implements CertificateValidatorInterface
             }
         }
 
-        while (openssl_error_string() !== false) {
-            // Drop errors left over from earlier OpenSSL calls so the message below is about this file.
-        }
-
-        $certificate = [];
-        if (! openssl_pkcs12_read($content, $certificate, $credentials->password)) {
-            $errors = [];
-            while (($error = openssl_error_string()) !== false) {
-                $errors[] = $error;
-            }
-
-            throw new InvalidCertificateException(self::pkcs12ErrorMessage($errors));
-        }
+        $certificate = $this->reader->read($content, $credentials->password);
 
         $parsed = openssl_x509_parse((string) ($certificate['cert'] ?? ''));
         if (! is_array($parsed)) {
@@ -55,26 +45,5 @@ final class OpenSslCertificateValidator implements CertificateValidatorInterface
         }
 
         return $verified;
-    }
-
-    /**
-     * @param  list<string>  $errors
-     */
-    private static function pkcs12ErrorMessage(array $errors): string
-    {
-        $message = sprintf('Could not decode PKCS#12 certificate: %s', $errors === [] ? 'unknown error' : implode('; ', $errors));
-
-        // OpenSSL 3+ ships RC2, RC4, DES and other legacy ciphers only in its legacy provider, so a .pfx exported by
-        // older tools (pbeWithSHA1And40BitRC2-CBC is the classic Windows/LibreSSL default) fails with
-        // "unsupported" or "unknown cipher" even when the password is right.
-        foreach ($errors as $error) {
-            if (str_contains($error, ':unsupported') || str_contains($error, 'unknown cipher')) {
-                return $message.'. The file probably uses a legacy encryption algorithm (such as RC2-40 or 3DES) that'
-                    .' OpenSSL 3 and later disable by default. Re-export it with modern encryption using the'
-                    .' instructions in the README, or explicitly configure the legacy provider for PHP through OPENSSL_CONF.';
-            }
-        }
-
-        return $message;
     }
 }
