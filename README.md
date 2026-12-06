@@ -322,6 +322,25 @@ $signedPdf = Signer::signer()
  ->sign();
 ```
 
+### 4.1) Reserve less space for the signature
+
+By default each signature reserves 128 KiB (256 KiB of hex) in `/Contents`, which fits long certificate chains and LT/LTA material. A signature with one certificate and no timestamp fits in a few KiB, so you can keep signed files small:
+
+```php
+<?php
+
+use SignerPHP\PdfSigner\Presentation\Signer;
+
+$signedPdf = Signer::signer()
+ ->withPdfContent(file_get_contents('/tmp/input.pdf'))
+ ->withCertificatePath('/tmp/certificate.pfx', 'secret-password')
+ ->withoutDefaultAppearance()
+ ->withReservedSignatureSize(8192) // bytes; at least 1024
+ ->sign();
+```
+
+If the signature does not fit, signing fails with `SignProcessException`. Document timestamps still use the default size.
+
 ### 5) Multiple signatures in the same PDF
 
 Use the signed output as input for the next signature:

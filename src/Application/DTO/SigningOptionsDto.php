@@ -17,6 +17,8 @@ final readonly class SigningOptionsDto
         /** Password that opens an encrypted input PDF (user or owner); the empty user password is tried by default. */
         #[\SensitiveParameter]
         public ?string $pdfPassword = null,
+        /** Bytes kept in the PDF for the CMS signature; null keeps the default (128 KiB, 256 KiB of hex). */
+        public ?int $reservedSignatureSize = null,
     ) {}
 
     public static function empty(): self
