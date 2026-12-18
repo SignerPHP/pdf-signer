@@ -104,7 +104,11 @@ $signedPdf = Signer::signer()
 
 #### Older `.pfx` files (RC2-40 / 3DES)
 
-OpenSSL 3 and later move the ciphers used by many older `.pfx` exports (for example `pbeWithSHA1And40BitRC2-CBC`, the old Windows default) to the legacy provider, which is off by default. Such a file fails with `Could not decode PKCS#12 certificate: ... unsupported` even with the right password. Either re-export it once with modern algorithms:
+OpenSSL 3 and later disable some encryption algorithms used by older PKCS#12 exports, such as RC2-40. By default the signer uses only PHP's native PKCS#12 reader and respects the process's OpenSSL provider configuration. Applications that deliberately permit legacy imports can use `Signer::signer(allowLegacyPkcs12: true)` instead of `Signer::signer()`, or pass `--allow-legacy-pkcs12` to `bin/signer-sign`. Only a native unsupported-cipher failure can trigger the fallback, never a MAC/password failure. No external executable or global provider configuration is needed.
+
+The opt-in path is restricted to authenticated PKCS#12 archives with SHA-1/SHA-2 MACs, SHA-1 PBE with RC2-40/128 or two-/three-key 3DES, a single shrouded PKCS#8 private key and X.509 certificate bags. It accepts at most 256 KiB, eight safe contents, 32 bags, and a total budget of 1,000,000 KDF hash rounds shared by the MAC, keys and IVs; nested bags and other algorithms are not supported. ASCII passwords up to 31 bytes without NUL are supported due to phpseclib's current PKCS#12 KDF limitations. These limits apply only to the additional compatibility decoder, not to native OpenSSL processing. Applications accepting untrusted credentials should also enforce their own request/worker resource limits.
+
+Prefer modern encryption for new exports. For archives outside this profile or deployments that require native-only import, re-export using OpenSSL 3 or later. The following Bash example uses an encrypted intermediate and removes it even if conversion fails:
 
 Use an OpenSSL 3 or later executable for both commands (not LibreSSL). If needed, set `OPENSSL_BIN` to its absolute path before running this Bash example; on macOS with Homebrew, use `export OPENSSL_BIN="$(brew --prefix openssl@3)/bin/openssl"` if OpenSSL 3 is installed.
 
@@ -125,22 +129,7 @@ Use an OpenSSL 3 or later executable for both commands (not LibreSSL). If needed
 )
 ```
 
-The Bash example encrypts the intermediate key and removes the temporary file on exit. Use strong passphrases when prompted.
-
-Alternatively, an administrator can enable the legacy provider for PHP through `OPENSSL_CONF`. This enables legacy algorithms for the entire process; prefer re-exporting the archive:
-
-```ini
-openssl_conf = openssl_init
-[openssl_init]
-providers = provider_sect
-[provider_sect]
-default = default_sect
-legacy = legacy_sect
-[default_sect]
-activate = 1
-[legacy_sect]
-activate = 1
-```
+Use strong passphrases when prompted. No global OpenSSL provider configuration change is needed.
 
 ### External signing lifecycle
 

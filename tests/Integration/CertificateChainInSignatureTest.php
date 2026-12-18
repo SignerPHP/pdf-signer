@@ -9,6 +9,7 @@ use PHPUnit\Framework\TestCase;
 use SignerPHP\PdfCore\Buffer;
 use SignerPHP\PdfSigner\Application\DTO\IcpBrasilPadesPolicy;
 use SignerPHP\PdfSigner\Application\DTO\SignatureProfile;
+use SignerPHP\PdfSigner\Infrastructure\Legacy\LegacyPkcs12Reader;
 use SignerPHP\PdfSigner\Infrastructure\Native\Service\Cms\DetachedCmsAssembler;
 use SignerPHP\PdfSigner\Infrastructure\Native\Service\Cms\X509Certificate;
 use SignerPHP\PdfSigner\Infrastructure\Native\Service\LocalPrivateKeySignatureProvider;
@@ -76,6 +77,60 @@ final class CertificateChainInSignatureTest extends TestCase
             'PDF basic' => [false],
             'PAdES baseline B' => [true],
         ];
+    }
+
+    #[DataProvider('legacySigningProfiles')]
+    public function test_legacy_pkcs12_signature_preserves_the_chain(string $keyPbe, string $certPbe): void
+    {
+        $this->createLegacyArchive($keyPbe, $certPbe);
+        $pdf = $this->signedPdf('legacy.pfx', allowLegacyPkcs12: true);
+        self::assertSame(['Chain-Test-Intermediate', 'Chain-Test-Root', 'Chain-Test-Signer'], $this->embeddedSubjects($pdf));
+        $validation = Signer::validation()
+            ->withPdfContent($pdf)
+            ->enableTrustChainValidation(self::$dir.'/root.crt')
+            ->validate();
+
+        self::assertTrue($validation->entries[0]->cryptoValid, (string) $validation->entries[0]->reason);
+        self::assertTrue($validation->entries[0]->trustValid, (string) $validation->entries[0]->reason);
+        self::assertTrue($validation->allValid);
+    }
+
+    /** @return array<string, array{string, string}> */
+    public static function legacySigningProfiles(): array
+    {
+        return [
+            'three-key 3DES and RC2-40' => ['PBE-SHA1-3DES', 'PBE-SHA1-RC2-40'],
+            'two-key 3DES and RC2-128' => ['PBE-SHA1-2DES', 'PBE-SHA1-RC2-128'],
+        ];
+    }
+
+    public function test_valid_legacy_archive_cannot_exceed_the_combined_kdf_budget(): void
+    {
+        $reader = new LegacyPkcs12Reader;
+        $normal = $this->createLegacyArchive('PBE-SHA1-3DES', 'PBE-SHA1-RC2-40');
+        self::assertNotNull($reader->read($normal, 'secret'));
+
+        // Each individual work factor is below the limit, but the MAC, RC2 key
+        // and IV, and 3DES key and IV together exceed it.
+        $expensive = $this->createLegacyArchive('PBE-SHA1-3DES', 'PBE-SHA1-RC2-40', 200000);
+        self::assertNull($reader->read($expensive, 'secret'));
+    }
+
+    private function createLegacyArchive(string $keyPbe, string $certPbe, int $iterations = 2048): string
+    {
+        if (! preg_match('/^OpenSSL [34]\\./', (string) shell_exec('openssl version 2>&1'))) {
+            self::markTestSkipped('Generating a legacy PKCS#12 fixture requires the OpenSSL 3+ CLI.');
+        }
+
+        $d = escapeshellarg(self::$dir);
+        $key = escapeshellarg($keyPbe);
+        $cert = escapeshellarg($certPbe);
+        exec("cd $d && openssl pkcs12 -export -legacy -keypbe $key -certpbe $cert -iter $iterations -inkey leaf.key -in leaf.crt -certfile chain.pem -passout pass:secret -out legacy.pfx 2>&1", $output, $exitCode);
+        self::assertSame(0, $exitCode, implode("\n", $output));
+        $content = file_get_contents(self::$dir.'/legacy.pfx');
+        self::assertIsString($content);
+
+        return $content;
     }
 
     public function test_assembler_accepts_pem_bundles_and_deduplicates_the_same_der(): void
@@ -180,9 +235,9 @@ final class CertificateChainInSignatureTest extends TestCase
         ];
     }
 
-    private function signedPdf(string $pfx = 'signer.pfx', bool $pades = true): string
+    private function signedPdf(string $pfx = 'signer.pfx', bool $pades = true, bool $allowLegacyPkcs12 = false): string
     {
-        $signer = Signer::signer()
+        $signer = Signer::signer($allowLegacyPkcs12)
             ->withPdfContent(PdfFixtureFactory::minimalPdf())
             ->withCertificatePath(self::$dir.'/'.$pfx, 'secret')
             ->withoutTimestamp()
