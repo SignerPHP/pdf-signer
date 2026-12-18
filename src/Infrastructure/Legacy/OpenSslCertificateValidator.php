@@ -11,6 +11,8 @@ use SignerPHP\PdfSigner\Domain\ValueObject\VerifiedCertificate;
 
 final class OpenSslCertificateValidator implements CertificateValidatorInterface
 {
+    public function __construct(private readonly OpenSslPkcs12Reader $reader = new OpenSslPkcs12Reader) {}
+
     public function validate(CertificateCredentialsDto $credentials): VerifiedCertificate
     {
         $content = $credentials->certificateContent;
@@ -26,12 +28,7 @@ final class OpenSslCertificateValidator implements CertificateValidatorInterface
             }
         }
 
-        $certificate = [];
-        if (! openssl_pkcs12_read($content, $certificate, $credentials->password)) {
-            $error = openssl_error_string() ?: 'unknown error';
-
-            throw new InvalidCertificateException(sprintf('Could not decode PKCS#12 certificate: %s', $error));
-        }
+        $certificate = $this->reader->read($content, $credentials->password);
 
         $parsed = openssl_x509_parse((string) ($certificate['cert'] ?? ''));
         if (! is_array($parsed)) {

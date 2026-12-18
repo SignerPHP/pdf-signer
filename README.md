@@ -102,6 +102,35 @@ $signedPdf = Signer::signer()
  ->sign();
 ```
 
+#### Older `.pfx` files (RC2-40 / 3DES)
+
+OpenSSL 3 and later disable some encryption algorithms used by older PKCS#12 exports, such as RC2-40. By default the signer uses only PHP's native PKCS#12 reader and respects the process's OpenSSL provider configuration. Applications that deliberately permit legacy imports can use `Signer::signer(allowLegacyPkcs12: true)` instead of `Signer::signer()`, or pass `--allow-legacy-pkcs12` to `bin/signer-sign`. Only a native unsupported-cipher failure can trigger the fallback, never a MAC/password failure. No external executable or global provider configuration is needed.
+
+The opt-in path is restricted to authenticated PKCS#12 archives with SHA-1/SHA-2 MACs, SHA-1 PBE with RC2-40/128 or two-/three-key 3DES, a single shrouded PKCS#8 private key and X.509 certificate bags. It accepts at most 256 KiB, eight safe contents, 32 bags, and a total budget of 1,000,000 KDF hash rounds shared by the MAC, keys and IVs; nested bags and other algorithms are not supported. ASCII passwords up to 31 bytes without NUL are supported due to phpseclib's current PKCS#12 KDF limitations. These limits apply only to the additional compatibility decoder, not to native OpenSSL processing. Applications accepting untrusted credentials should also enforce their own request/worker resource limits.
+
+Prefer modern encryption for new exports. For archives outside this profile or deployments that require native-only import, re-export using OpenSSL 3 or later. The following Bash example uses an encrypted intermediate and removes it even if conversion fails:
+
+Use an OpenSSL 3 or later executable for both commands (not LibreSSL). If needed, set `OPENSSL_BIN` to its absolute path before running this Bash example; on macOS with Homebrew, use `export OPENSSL_BIN="$(brew --prefix openssl@3)/bin/openssl"` if OpenSSL 3 is installed.
+
+```bash
+(
+  set -eu
+  openssl_bin="${OPENSSL_BIN:-openssl}"
+  if ! "$openssl_bin" version | grep -Eq '^OpenSSL ([3-9]|[1-9][0-9]+)\.'; then
+    echo "OpenSSL 3 or later is required; set OPENSSL_BIN to its executable." >&2
+    exit 1
+  fi
+  umask 077
+  pem=$(mktemp)
+  trap 'rm -f "$pem"' EXIT
+  trap 'exit 1' HUP INT TERM
+  "$openssl_bin" pkcs12 -legacy -in old.pfx -out "$pem"
+  "$openssl_bin" pkcs12 -export -in "$pem" -out new.pfx -keypbe AES-256-CBC -certpbe AES-256-CBC -macalg sha256
+)
+```
+
+Use strong passphrases when prompted. No global OpenSSL provider configuration change is needed.
+
 ### External signing lifecycle
 
 Use the prepare/complete lifecycle when a private key is held by another process, HSM, or signing service. Preparation returns the exact CMS signed attributes and their digest together with an opaque, serializable state. The external signer must return a binary RSA PKCS#1 v1.5 signature or DER-encoded ECDSA signature, as indicated by the payload; CMS/PAdES assembly remains inside this library.
@@ -662,13 +691,15 @@ use SignerPHP\PdfSigner\Presentation\Signer;
 
 $validation = Signer::validation()
  ->withPdfContent(file_get_contents('/tmp/input.pdf'))
- ->enableTrustChainValidation('/etc/ssl/certs/ca-certificates.crt') // optional; if omitted, tries the system default bundle
+ ->enableTrustChainValidation('/etc/ssl/certs/ca-certificates.crt') // optional; if omitted, discovers the configured or system CA bundle
  ->validate();
 
 foreach ($validation->entries as $entry) {
  var_dump($entry->trustValid); // true|false|null
 }
 ```
+
+For general chain validation, an explicit signing trust store takes precedence. Without one, the PHP setting `openssl.cafile` is authoritative when nonempty; otherwise the library discovers a system/default CA bundle. A missing, unreadable or unusable explicitly selected bundle causes trust validation to fail rather than silently widening trust to another set of CAs. PHP's CA file may be configured for TLS, not document signing: supply a dedicated signing trust store when those trust policies differ.
 
 ### 9.2) Validation with Brazil policy mode (br-iti)
 
@@ -686,7 +717,7 @@ $validation = Signer::validation()
 `withBrazilPolicy(...)` trust store precedence:
 
 - If `trustStorePath` is provided, it is used directly.
-- If `trustStorePath` is `null`, the library automatically builds/updates a local cached ICP-Brasil bundle and uses it.
+- If `trustStorePath` is `null`, the library automatically builds/updates a local cached ICP-Brasil bundle and uses it. An unchanged aggregate is reused when its bytes match the bundle reconstructed from the available anchor files, even if the aggregate cannot be rewritten. If a different bundle is required but cannot be written, validation fails. General CA bundles are never substituted for the Brazil-policy bundle.
 
 If `trustStorePath` is `null`, `br-iti` mode builds an ICP-Brasil trust anchors bundle automatically in local cache:
 
