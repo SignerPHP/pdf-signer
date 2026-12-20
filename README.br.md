@@ -104,6 +104,16 @@ $signedPdf = Signer::signer()
 
 O OpenSSL 3 e versões posteriores desabilitam alguns algoritmos de criptografia usados em exportações PKCS#12 antigas, como RC2-40. Por padrão, o assinador usa apenas o leitor PKCS#12 nativo do PHP e respeita a configuração de providers do processo. Aplicações que autorizam deliberadamente a importação legada podem usar `Signer::signer(allowLegacyPkcs12: true)` no lugar de `Signer::signer()`, ou passar `--allow-legacy-pkcs12` para `bin/signer-sign`. Somente uma falha nativa de cifra não suportada pode acionar o fallback, nunca uma falha de MAC ou senha. Não são necessários executáveis externos nem configuração global de providers.
 
+Aplicações que leem ou guardam o certificado antes de assinar podem aplicar a mesma política com `Signer::pkcs12()`:
+
+```php
+$reader = Signer::pkcs12(allowLegacyPkcs12: true);
+$bundle = $reader->read($pfx, $password);         // ['cert' => ..., 'pkey' => ..., 'extracerts' => [...]]
+$modernPfx = $reader->normalize($pfx, $password); // lido nativamente, mesma senha e cadeia
+```
+
+`normalize()` devolve sem alterações um arquivo que o leitor nativo já aceita. Um arquivo legado aceito é reexportado com os padrões do OpenSSL do PHP, mantendo o certificado, a chave privada e a cadeia, de modo que as leituras seguintes não precisam do caminho de compatibilidade nem do provider legacy do OpenSSL. Os dois métodos lançam `InvalidCertificateException` quando o arquivo não pode ser lido.
+
 O caminho opcional é restrito a arquivos PKCS#12 autenticados com MAC SHA-1/SHA-2, PBE SHA-1 com RC2-40/128 ou 3DES de duas/três chaves, uma única chave privada PKCS#8 criptografada e bags de certificados X.509. Aceita até 256 KiB, oito conteúdos safe, 32 bags e um orçamento total de 1.000.000 de rodadas de hash da KDF compartilhado pelo MAC, chaves e IVs; bags aninhados e outros algoritmos não são suportados. Aceita senhas ASCII de até 31 bytes sem NUL devido às limitações atuais da KDF PKCS#12 do phpseclib. Esses limites se aplicam apenas ao decodificador adicional de compatibilidade, não ao processamento nativo do OpenSSL. Aplicações que recebem credenciais não confiáveis devem também aplicar seus próprios limites de recursos nas requisições e workers.
 
 Prefira criptografia moderna para novas exportações. Para arquivos fora desse perfil ou ambientes que exigem importação exclusivamente nativa, reexporte usando OpenSSL 3 ou posterior. O exemplo Bash abaixo usa um arquivo intermediário criptografado e o remove mesmo em caso de falha:
