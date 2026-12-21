@@ -8,31 +8,37 @@ use SignerPHP\PdfSigner\Domain\Exception\InvalidCertificateException;
 use SignerPHP\PdfSigner\Infrastructure\Legacy\OpenSslPkcs12Reader;
 
 /**
- * Public entry point for reading PKCS#12 archives with the same policy as the signer.
+ * Public entry point for decoding PKCS#12 archives with the signer's legacy-format policy.
  *
- * Applications that inspect or store certificates before signing can use it so that
- * an archive accepted here is also accepted by Signer::signer() with the same option.
+ * read(), normalize() and Signer::signer() apply the same legacy-format policy when
+ * configured with the same allowLegacyPkcs12 option. Decoding does not validate
+ * certificates: an archive read here can still be rejected when signing, for example
+ * because the certificate has expired.
  */
 final readonly class Pkcs12Reader
 {
     public function __construct(private bool $allowLegacyPkcs12 = false) {}
 
     /**
+     * Decode the archive. It must hold a certificate and its private key; the certificate
+     * itself is not validated.
+     *
      * @return array{cert: string, pkey: string, extracerts?: list<string>}
      *
      * @throws InvalidCertificateException
      */
     public function read(#[\SensitiveParameter] string $content, #[\SensitiveParameter] string $password): array
     {
-        return (new OpenSslPkcs12Reader($this->allowLegacyPkcs12))->read($content, $password);
+        return self::requireIdentity((new OpenSslPkcs12Reader($this->allowLegacyPkcs12))->read($content, $password));
     }
 
     /**
      * Return an archive that the native OpenSSL reader accepts with the same password.
      *
-     * A natively readable archive is returned unchanged. A legacy archive accepted by the
-     * opt-in compatibility path is re-exported with PHP's OpenSSL defaults, keeping the
-     * certificate, the private key and the certificate chain.
+     * A natively readable archive containing a certificate and private key is returned
+     * unchanged. A legacy archive accepted by the opt-in compatibility path is
+     * re-exported with PHP's OpenSSL defaults, keeping the certificate, the private
+     * key and the certificate chain.
      *
      * @throws InvalidCertificateException
      */
@@ -41,6 +47,8 @@ final readonly class Pkcs12Reader
         self::drainErrors();
         $native = [];
         if (openssl_pkcs12_read($content, $native, $password)) {
+            self::requireIdentity($native);
+
             return $content;
         }
         self::drainErrors();
@@ -60,6 +68,28 @@ final readonly class Pkcs12Reader
         self::drainErrors();
 
         return $exported;
+    }
+
+    /**
+     * @param  array<array-key, mixed>  $bundle
+     * @return array{cert: string, pkey: string, extracerts?: list<string>}
+     *
+     * @throws InvalidCertificateException
+     */
+    private static function requireIdentity(#[\SensitiveParameter] array $bundle): array
+    {
+        $cert = $bundle['cert'] ?? null;
+        $pkey = $bundle['pkey'] ?? null;
+        if (! is_string($cert) || $cert === '' || ! is_string($pkey) || $pkey === '') {
+            throw new InvalidCertificateException('Could not decode PKCS#12 certificate: the archive must contain a certificate and its private key.');
+        }
+
+        $identity = ['cert' => $cert, 'pkey' => $pkey];
+        if (isset($bundle['extracerts']) && is_array($bundle['extracerts'])) {
+            $identity['extracerts'] = array_values(array_filter($bundle['extracerts'], is_string(...)));
+        }
+
+        return $identity;
     }
 
     /** @return list<string> */

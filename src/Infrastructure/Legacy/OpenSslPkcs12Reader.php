@@ -15,7 +15,7 @@ final readonly class OpenSslPkcs12Reader
 {
     public function __construct(private bool $allowLegacyPkcs12 = false) {}
 
-    /** @return array{cert: string, pkey: string, extracerts?: list<string>} */
+    /** @return array{cert?: string, pkey?: string, extracerts?: list<string>} */
     public function read(#[\SensitiveParameter] string $content, #[\SensitiveParameter] string $password): array
     {
         self::drainErrors();

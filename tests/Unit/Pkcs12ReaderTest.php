@@ -113,6 +113,63 @@ final class Pkcs12ReaderTest extends TestCase
         self::assertSame(['SignerPHP chain intermediate', 'SignerPHP chain root'], $chain);
     }
 
+    public function test_read_rejects_an_archive_without_a_private_key(): void
+    {
+        $content = $this->incompleteArchive('-nokeys');
+
+        $this->expectException(InvalidCertificateException::class);
+        $this->expectExceptionMessage('must contain a certificate and its private key');
+        Signer::pkcs12()->read($content, 'incomplete');
+    }
+
+    public function test_read_rejects_an_archive_without_a_certificate(): void
+    {
+        $content = $this->incompleteArchive('-nocerts');
+
+        $this->expectException(InvalidCertificateException::class);
+        $this->expectExceptionMessage('must contain a certificate and its private key');
+        Signer::pkcs12()->read($content, 'incomplete');
+    }
+
+    public function test_normalize_rejects_a_natively_readable_archive_without_a_private_key(): void
+    {
+        $content = $this->incompleteArchive('-nokeys');
+
+        $this->expectException(InvalidCertificateException::class);
+        $this->expectExceptionMessage('must contain a certificate and its private key');
+        Signer::pkcs12()->normalize($content, 'incomplete');
+    }
+
+    /** Export a modern archive that holds only the certificate (-nokeys) or only the key (-nocerts). */
+    private function incompleteArchive(string $option): string
+    {
+        $bundle = Signer::pkcs12(allowLegacyPkcs12: true)->read($this->legacyFixture(), self::LEGACY_PASSWORD);
+        $directory = sys_get_temp_dir().'/signerphp-pkcs12-'.bin2hex(random_bytes(6));
+        self::assertTrue(mkdir($directory, 0700));
+        try {
+            file_put_contents($directory.'/identity.pem', $bundle['cert'].$bundle['pkey']);
+            $command = sprintf(
+                'openssl pkcs12 -export %s -in %s -passout pass:incomplete -out %s 2>&1',
+                $option,
+                escapeshellarg($directory.'/identity.pem'),
+                escapeshellarg($directory.'/incomplete.pfx'),
+            );
+            exec($command, $output, $exitCode);
+            if ($exitCode !== 0) {
+                self::markTestSkipped('Exporting an incomplete PKCS#12 archive requires the OpenSSL CLI.');
+            }
+            $content = (string) file_get_contents($directory.'/incomplete.pfx');
+        } finally {
+            array_map('unlink', glob($directory.'/*') ?: []);
+            rmdir($directory);
+        }
+
+        $native = [];
+        self::assertTrue(openssl_pkcs12_read($content, $native, 'incomplete'));
+
+        return $content;
+    }
+
     private function legacyFixture(): string
     {
         $content = (string) file_get_contents(__DIR__.'/../Fixtures/pkcs12/legacy-rc2-40.pfx');
