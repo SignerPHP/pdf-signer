@@ -7,6 +7,7 @@ namespace SignerPHP\PdfSigner\Tests\Unit;
 use PHPUnit\Framework\TestCase;
 use SignerPHP\PdfSigner\Application\DTO\CertificateCredentialsDto;
 use SignerPHP\PdfSigner\Domain\Exception\InvalidCertificateException;
+use SignerPHP\PdfSigner\Domain\Exception\InvalidCertificateReason;
 use SignerPHP\PdfSigner\Infrastructure\Legacy\LegacyFunctionOverrideState;
 use SignerPHP\PdfSigner\Infrastructure\Legacy\OpenSslCertificateValidator;
 use SignerPHP\PdfSigner\Infrastructure\Legacy\OpenSslPkcs12Reader;
@@ -148,6 +149,37 @@ final class OpenSslCertificateValidatorTest extends TestCase
         $this->expectException(InvalidCertificateException::class);
         $this->expectExceptionMessage('Certificate has expired.');
         $validator->validate(new CertificateCredentialsDto($certPath, '1234**'));
+    }
+
+    public function test_validate_reports_typed_reasons(): void
+    {
+        $validator = new OpenSslCertificateValidator;
+        self::assertSame(InvalidCertificateReason::Unreadable, $this->reasonFor(static fn () => $validator->validate(new CertificateCredentialsDto('/path/that/does/not/exist.pfx', 'pwd'))));
+
+        $certPath = __DIR__.'/../../exemplos/cert.pfx';
+        if (! is_file($certPath)) {
+            self::markTestSkipped('Test certificate exemplos/cert.pfx not found.');
+        }
+
+        self::assertSame(InvalidCertificateReason::WrongPassword, $this->reasonFor(static fn () => $validator->validate(new CertificateCredentialsDto($certPath, 'wrong-password'))));
+
+        LegacyFunctionOverrideState::$x509ParseResult = false;
+        self::assertSame(InvalidCertificateReason::InvalidCertificate, $this->reasonFor(static fn () => $validator->validate(new CertificateCredentialsDto($certPath, '1234**'))));
+
+        LegacyFunctionOverrideState::$x509ParseResult = ['validTo_time_t' => time() - 3600];
+        self::assertSame(InvalidCertificateReason::Expired, $this->reasonFor(static fn () => $validator->validate(new CertificateCredentialsDto($certPath, '1234**'))));
+    }
+
+    /** @param callable(): mixed $validate */
+    private function reasonFor(callable $validate): InvalidCertificateReason
+    {
+        try {
+            $validate();
+        } catch (InvalidCertificateException $exception) {
+            return $exception->reason();
+        }
+
+        self::fail('Expected InvalidCertificateException.');
     }
 
     public function test_validate_returns_verified_certificate_for_valid_pkcs12(): void

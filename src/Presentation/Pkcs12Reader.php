@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace SignerPHP\PdfSigner\Presentation;
 
 use SignerPHP\PdfSigner\Domain\Exception\InvalidCertificateException;
+use SignerPHP\PdfSigner\Domain\Exception\InvalidCertificateReason;
 use SignerPHP\PdfSigner\Infrastructure\Legacy\OpenSslPkcs12Reader;
 
 /**
@@ -63,7 +64,7 @@ final readonly class Pkcs12Reader
         if (! openssl_pkcs12_export($bundle['cert'], $exported, $bundle['pkey'], $password, $options)) {
             $errors = self::drainErrors();
 
-            throw new InvalidCertificateException('Could not re-export PKCS#12 certificate: '.($errors === [] ? 'unknown error' : implode('; ', $errors)));
+            throw InvalidCertificateException::because(InvalidCertificateReason::ExportFailed, 'Could not re-export PKCS#12 certificate: '.($errors === [] ? 'unknown error' : implode('; ', $errors)));
         }
         self::drainErrors();
 
@@ -81,7 +82,7 @@ final readonly class Pkcs12Reader
         $cert = $bundle['cert'] ?? null;
         $pkey = $bundle['pkey'] ?? null;
         if (! is_string($cert) || $cert === '' || ! is_string($pkey) || $pkey === '') {
-            throw new InvalidCertificateException('Could not decode PKCS#12 certificate: the archive must contain a certificate and its private key.');
+            throw InvalidCertificateException::because(InvalidCertificateReason::MissingCertificateOrKey, 'Could not decode PKCS#12 certificate: the archive must contain a certificate and its private key.');
         }
 
         $chain = $bundle['extracerts'] ?? [];

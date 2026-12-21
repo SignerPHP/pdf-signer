@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace SignerPHP\PdfSigner\Infrastructure\Legacy;
 
 use SignerPHP\PdfSigner\Domain\Exception\InvalidCertificateException;
+use SignerPHP\PdfSigner\Domain\Exception\InvalidCertificateReason;
 
 /**
  * Reads modern PKCS#12 natively, with an in-memory compatibility path for legacy ciphers.
@@ -29,8 +30,12 @@ final readonly class OpenSslPkcs12Reader
 
         // Never retry MAC/password failures. Independently authenticate the
         // original archive before passing it to the compatibility decoder.
+        // OpenSSL checks the MAC before decrypting, so an unsupported-cipher
+        // error means the password matched the MAC (or there is no MAC).
         if (self::canRetry($errors)) {
+            $reason = InvalidCertificateReason::LegacyPkcs12Disabled;
             if ($this->allowLegacyPkcs12) {
+                $reason = InvalidCertificateReason::UnsupportedLegacyPkcs12;
                 try {
                     $legacyBundle = (new LegacyPkcs12Reader)->read($content, $password);
                     if ($legacyBundle !== null) {
@@ -46,9 +51,29 @@ final readonly class OpenSslPkcs12Reader
                 $message .= 'Legacy PKCS#12 compatibility is disabled; enable it explicitly or re-export the archive. ';
             }
             $message .= 'See docs/legacy-pkcs12.md for compatibility limits and modern re-export instructions.';
+
+            throw InvalidCertificateException::because($reason, $message);
         }
 
-        throw new InvalidCertificateException($message);
+        throw InvalidCertificateException::because(self::isPasswordFailure($errors) ? InvalidCertificateReason::WrongPassword : InvalidCertificateReason::Unreadable, $message);
+    }
+
+    /**
+     * A MAC mismatch, or a decryption failure in an archive without a MAC.
+     *
+     * @param  list<string>  $errors
+     */
+    private static function isPasswordFailure(array $errors): bool
+    {
+        foreach ($errors as $error) {
+            if (str_contains($error, 'mac verify failure')
+                || str_contains($error, 'bad decrypt')
+                || str_contains($error, 'pkcs12 cipherfinal error')) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /** @param list<string> $errors */

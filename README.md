@@ -914,7 +914,7 @@ php bin/signer-sign --help
 
 ## Exceptions you should handle
 
-- `SignerPHP\\PdfSigner\\Domain\\Exception\\InvalidCertificateException`
+- `SignerPHP\\PdfSigner\\Domain\\Exception\\InvalidCertificateException` (`reason()` returns an `InvalidCertificateReason`)
 - `SignerPHP\\PdfSigner\\Domain\\Exception\\SignProcessException`
 - `SignerPHP\\PdfSigner\\Domain\\Exception\\SignerException`
 

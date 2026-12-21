@@ -6,6 +6,7 @@ namespace SignerPHP\PdfSigner\Tests\Unit;
 
 use PHPUnit\Framework\TestCase;
 use SignerPHP\PdfSigner\Domain\Exception\InvalidCertificateException;
+use SignerPHP\PdfSigner\Domain\Exception\InvalidCertificateReason;
 use SignerPHP\PdfSigner\Presentation\Pkcs12Reader;
 use SignerPHP\PdfSigner\Presentation\PresentationFunctionOverrideState;
 use SignerPHP\PdfSigner\Presentation\Signer;
@@ -170,6 +171,78 @@ final class Pkcs12ReaderTest extends TestCase
         $this->expectException(InvalidCertificateException::class);
         $this->expectExceptionMessage('must contain a certificate and its private key');
         Signer::pkcs12()->normalize($content, 'incomplete');
+    }
+
+    public function test_reason_tells_a_wrong_password_on_a_modern_archive(): void
+    {
+        $modern = $this->modernArchive('modern');
+
+        self::assertSame(InvalidCertificateReason::WrongPassword, $this->reasonFor(static fn () => Signer::pkcs12()->read($modern, 'incorrect')));
+        self::assertSame(InvalidCertificateReason::WrongPassword, $this->reasonFor(static fn () => Signer::pkcs12(allowLegacyPkcs12: true)->normalize($modern, 'incorrect')));
+    }
+
+    public function test_reason_tells_a_wrong_password_on_a_legacy_archive(): void
+    {
+        $legacy = $this->legacyFixture();
+
+        self::assertSame(InvalidCertificateReason::WrongPassword, $this->reasonFor(static fn () => Signer::pkcs12()->read($legacy, 'incorrect')));
+        self::assertSame(InvalidCertificateReason::WrongPassword, $this->reasonFor(static fn () => Signer::pkcs12(allowLegacyPkcs12: true)->read($legacy, 'incorrect')));
+    }
+
+    public function test_reason_tells_that_legacy_support_is_disabled(): void
+    {
+        $legacy = $this->legacyFixture();
+
+        self::assertSame(InvalidCertificateReason::LegacyPkcs12Disabled, $this->reasonFor(static fn () => Signer::pkcs12()->normalize($legacy, self::LEGACY_PASSWORD)));
+    }
+
+    public function test_reason_tells_a_legacy_archive_outside_the_supported_profile(): void
+    {
+        $password = str_repeat('p', 40);
+        $legacy = $this->legacyArchiveWithChain($password);
+
+        self::assertSame(InvalidCertificateReason::UnsupportedLegacyPkcs12, $this->reasonFor(static fn () => Signer::pkcs12(allowLegacyPkcs12: true)->read($legacy, $password)));
+    }
+
+    public function test_reason_tells_an_unreadable_archive(): void
+    {
+        self::assertSame(InvalidCertificateReason::Unreadable, $this->reasonFor(static fn () => Signer::pkcs12(allowLegacyPkcs12: true)->read('not-a-pkcs12-archive', 'secret')));
+    }
+
+    public function test_reason_tells_a_missing_key_and_a_failed_reexport(): void
+    {
+        $incomplete = $this->incompleteArchive('-nokeys');
+        self::assertSame(InvalidCertificateReason::MissingCertificateOrKey, $this->reasonFor(static fn () => Signer::pkcs12()->read($incomplete, 'incomplete')));
+
+        $legacy = $this->legacyFixture();
+        PresentationFunctionOverrideState::$forcePkcs12ExportFalse = true;
+        self::assertSame(InvalidCertificateReason::ExportFailed, $this->reasonFor(static fn () => Signer::pkcs12(allowLegacyPkcs12: true)->normalize($legacy, self::LEGACY_PASSWORD)));
+    }
+
+    public function test_reason_defaults_to_unknown_for_a_plain_exception(): void
+    {
+        self::assertSame(InvalidCertificateReason::Unknown, (new InvalidCertificateException('plain'))->reason());
+    }
+
+    /** @param callable(): mixed $read */
+    private function reasonFor(callable $read): InvalidCertificateReason
+    {
+        try {
+            $read();
+        } catch (InvalidCertificateException $exception) {
+            return $exception->reason();
+        }
+
+        self::fail('Expected InvalidCertificateException.');
+    }
+
+    private function modernArchive(string $password): string
+    {
+        $bundle = Signer::pkcs12(allowLegacyPkcs12: true)->read($this->legacyFixture(), self::LEGACY_PASSWORD);
+        $modern = '';
+        self::assertTrue(openssl_pkcs12_export($bundle['cert'], $modern, $bundle['pkey'], $password));
+
+        return $modern;
     }
 
     /** Export a modern archive that holds only the certificate (-nokeys) or only the key (-nocerts). */

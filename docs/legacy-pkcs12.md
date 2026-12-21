@@ -14,6 +14,19 @@ $modernPfx = $reader->normalize($pfx, $password); // natively readable, same pas
 
 `normalize()` returns a natively readable archive unchanged. It re-exports an accepted legacy archive with PHP's OpenSSL defaults, keeping the certificate, the private key and the chain, so later reads need neither the compatibility path nor the OpenSSL legacy provider. Both methods throw `InvalidCertificateException` when the archive cannot be read.
 
+`InvalidCertificateException::reason()` tells why, as an `InvalidCertificateReason`, so callers do not have to parse OpenSSL messages:
+
+| Reason | Meaning |
+|---|---|
+| `WrongPassword` | The MAC does not match, or the password does not decrypt the archive. |
+| `LegacyPkcs12Disabled` | Legacy cipher and `allowLegacyPkcs12` is off. |
+| `UnsupportedLegacyPkcs12` | Legacy cipher outside the supported profile (for example a password over 31 bytes or an archive without a MAC). |
+| `MissingCertificateOrKey` | The archive does not hold both a certificate and its private key. |
+| `Unreadable` | Not a PKCS#12 archive, or the file cannot be read. |
+| `ExportFailed` | `normalize()` could not re-export the archive. |
+
+Signing also reports `InvalidCertificate` (unparsable certificate) and `Expired`. Exceptions created without a reason report `Unknown`.
+
 Whether an archive is natively readable depends on the OpenSSL configuration of the current process. If that configuration enables the legacy provider, `normalize()` returns an RC2-40 archive unchanged, and a server without the provider still cannot read it natively.
 
 The opt-in path is restricted to authenticated PKCS#12 archives with SHA-1/SHA-2 MACs, SHA-1 PBE with RC2-40/128 or two-/three-key 3DES, a single shrouded PKCS#8 private key and X.509 certificate bags. It accepts at most 256 KiB, eight safe contents, 32 bags, and a total budget of 1,000,000 KDF hash rounds shared by the MAC, keys and IVs; nested bags and other algorithms are not supported. ASCII passwords up to 31 bytes without NUL are supported due to phpseclib's current PKCS#12 KDF limitations. These limits apply only to the additional compatibility decoder, not to native OpenSSL processing. Applications accepting untrusted credentials should also enforce their own request/worker resource limits.
