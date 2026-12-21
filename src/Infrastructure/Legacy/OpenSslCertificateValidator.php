@@ -7,6 +7,7 @@ namespace SignerPHP\PdfSigner\Infrastructure\Legacy;
 use SignerPHP\PdfSigner\Application\Contract\CertificateValidatorInterface;
 use SignerPHP\PdfSigner\Application\DTO\CertificateCredentialsDto;
 use SignerPHP\PdfSigner\Domain\Exception\InvalidCertificateException;
+use SignerPHP\PdfSigner\Domain\Exception\InvalidCertificateReason;
 use SignerPHP\PdfSigner\Domain\ValueObject\VerifiedCertificate;
 
 final class OpenSslCertificateValidator implements CertificateValidatorInterface
@@ -19,12 +20,12 @@ final class OpenSslCertificateValidator implements CertificateValidatorInterface
         if ($content === null || $content === '') {
             $path = $credentials->certificatePath;
             if (! is_string($path) || $path === '' || ! is_file($path)) {
-                throw new InvalidCertificateException(sprintf('Could not read certificate file: %s', (string) $path));
+                throw InvalidCertificateException::because(InvalidCertificateReason::Unreadable, sprintf('Could not read certificate file: %s', (string) $path));
             }
 
             $content = @file_get_contents($path);
             if ($content === false) {
-                throw new InvalidCertificateException(sprintf('Could not read certificate file: %s', $path));
+                throw InvalidCertificateException::because(InvalidCertificateReason::Unreadable, sprintf('Could not read certificate file: %s', $path));
             }
         }
 
@@ -32,7 +33,7 @@ final class OpenSslCertificateValidator implements CertificateValidatorInterface
 
         $parsed = openssl_x509_parse((string) ($certificate['cert'] ?? ''));
         if (! is_array($parsed)) {
-            throw new InvalidCertificateException('Could not parse certificate metadata.');
+            throw InvalidCertificateException::because(InvalidCertificateReason::InvalidCertificate, 'Could not parse certificate metadata.');
         }
 
         $verified = new VerifiedCertificate($credentials, $parsed, [
@@ -41,7 +42,7 @@ final class OpenSslCertificateValidator implements CertificateValidatorInterface
             'extracerts' => $certificate['extracerts'] ?? '',
         ]);
         if ($verified->isExpiredAt(time())) {
-            throw new InvalidCertificateException('Certificate has expired.');
+            throw InvalidCertificateException::because(InvalidCertificateReason::Expired, 'Certificate has expired.');
         }
 
         return $verified;

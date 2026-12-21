@@ -27,6 +27,14 @@ final class Signer
         return SignerBuilder::new($signingService, $protectionService);
     }
 
+    /**
+     * Read or normalize PKCS#12 archives with the same policy as signer().
+     */
+    public static function pkcs12(bool $allowLegacyPkcs12 = false): Pkcs12Reader
+    {
+        return new Pkcs12Reader($allowLegacyPkcs12);
+    }
+
     public static function externalSigner(): ExternalSignerBuilder
     {
         return ExternalSignerBuilder::new();

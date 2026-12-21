@@ -177,3 +177,19 @@ function openssl_x509_parse(string $certificate, bool $short_names = true): arra
 
     return \openssl_x509_parse($certificate, $short_names);
 }
+
+namespace SignerPHP\PdfSigner\Presentation;
+
+final class PresentationFunctionOverrideState
+{
+    public static bool $forcePkcs12ExportFalse = false;
+}
+
+function openssl_pkcs12_export(\OpenSSLCertificate|string $certificate, ?string &$output, mixed $private_key, string $passphrase, array $options = []): bool
+{
+    if (PresentationFunctionOverrideState::$forcePkcs12ExportFalse) {
+        return false;
+    }
+
+    return \openssl_pkcs12_export($certificate, $output, $private_key, $passphrase, $options);
+}
