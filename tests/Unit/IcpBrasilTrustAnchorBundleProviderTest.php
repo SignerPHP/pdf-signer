@@ -129,7 +129,6 @@ final class IcpBrasilTrustAnchorBundleProviderTest extends TestCase
 
         $provider = new IcpBrasilTrustAnchorBundleProvider($this->httpClientWithBody('unused'));
         $method = new \ReflectionMethod($provider, 'buildBundleFromDirectory');
-        $method->setAccessible(true);
 
         $bundle = $method->invoke($provider, $directory);
 

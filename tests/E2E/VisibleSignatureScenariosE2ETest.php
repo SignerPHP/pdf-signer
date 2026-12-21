@@ -378,7 +378,6 @@ final class VisibleSignatureScenariosE2ETest extends TestCase
 
         $path = tempnam(sys_get_temp_dir(), 'pdfsignerphp-usersig-').'.png';
         imagepng($gd, $path);
-        imagedestroy($gd);
 
         self::assertFileExists($path, 'Could not create user signature fixture PNG');
 
