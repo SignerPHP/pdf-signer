@@ -44,6 +44,38 @@ final class Pkcs12ReaderTest extends TestCase
         self::assertTrue(openssl_x509_check_private_key($bundle['cert'], $bundle['pkey']));
     }
 
+    public function test_read_returns_an_empty_chain_for_an_archive_without_one(): void
+    {
+        $legacy = $this->legacyFixture();
+        $reader = Signer::pkcs12(allowLegacyPkcs12: true);
+
+        $legacyBundle = $reader->read($legacy, self::LEGACY_PASSWORD);
+        $nativeBundle = $reader->read($reader->normalize($legacy, self::LEGACY_PASSWORD), self::LEGACY_PASSWORD);
+
+        self::assertSame([], $legacyBundle['extracerts']);
+        self::assertArrayHasKey('extracerts', $nativeBundle);
+        self::assertSame([], $nativeBundle['extracerts']);
+    }
+
+    public function test_read_points_to_the_legacy_guide(): void
+    {
+        $content = $this->legacyFixture();
+
+        $this->expectException(InvalidCertificateException::class);
+        $this->expectExceptionMessage('See docs/legacy-pkcs12.md for compatibility limits');
+        Signer::pkcs12()->read($content, self::LEGACY_PASSWORD);
+    }
+
+    public function test_normalize_clears_errors_left_by_earlier_openssl_calls(): void
+    {
+        $reader = Signer::pkcs12(allowLegacyPkcs12: true);
+        $modern = $reader->normalize($this->legacyFixture(), self::LEGACY_PASSWORD);
+        self::assertFalse(openssl_pkey_get_private('not a private key'));
+
+        self::assertSame($modern, $reader->normalize($modern, self::LEGACY_PASSWORD));
+        self::assertFalse(openssl_error_string());
+    }
+
     public function test_normalize_returns_natively_readable_archive_unchanged(): void
     {
         $bundle = Signer::pkcs12(allowLegacyPkcs12: true)->read($this->legacyFixture(), self::LEGACY_PASSWORD);

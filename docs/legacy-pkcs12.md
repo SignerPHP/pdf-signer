@@ -10,7 +10,11 @@ $bundle = $reader->read($pfx, $password);         // ['cert' => ..., 'pkey' => .
 $modernPfx = $reader->normalize($pfx, $password); // natively readable, same password and chain
 ```
 
+`extracerts` is always present: it is an empty list when the archive has no chain.
+
 `normalize()` returns a natively readable archive unchanged. It re-exports an accepted legacy archive with PHP's OpenSSL defaults, keeping the certificate, the private key and the chain, so later reads need neither the compatibility path nor the OpenSSL legacy provider. Both methods throw `InvalidCertificateException` when the archive cannot be read.
+
+Whether an archive is natively readable depends on the OpenSSL configuration of the current process. If that configuration enables the legacy provider, `normalize()` returns an RC2-40 archive unchanged, and a server without the provider still cannot read it natively.
 
 The opt-in path is restricted to authenticated PKCS#12 archives with SHA-1/SHA-2 MACs, SHA-1 PBE with RC2-40/128 or two-/three-key 3DES, a single shrouded PKCS#8 private key and X.509 certificate bags. It accepts at most 256 KiB, eight safe contents, 32 bags, and a total budget of 1,000,000 KDF hash rounds shared by the MAC, keys and IVs; nested bags and other algorithms are not supported. ASCII passwords up to 31 bytes without NUL are supported due to phpseclib's current PKCS#12 KDF limitations. These limits apply only to the additional compatibility decoder, not to native OpenSSL processing. Applications accepting untrusted credentials should also enforce their own request/worker resource limits.
 

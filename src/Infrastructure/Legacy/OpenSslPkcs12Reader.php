@@ -45,7 +45,7 @@ final readonly class OpenSslPkcs12Reader
             if (! $this->allowLegacyPkcs12) {
                 $message .= 'Legacy PKCS#12 compatibility is disabled; enable it explicitly or re-export the archive. ';
             }
-            $message .= 'See the README for compatibility limits and modern re-export instructions.';
+            $message .= 'See docs/legacy-pkcs12.md for compatibility limits and modern re-export instructions.';
         }
 
         throw new InvalidCertificateException($message);

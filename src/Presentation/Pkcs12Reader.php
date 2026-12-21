@@ -21,9 +21,9 @@ final readonly class Pkcs12Reader
 
     /**
      * Decode the archive. It must hold a certificate and its private key; the certificate
-     * itself is not validated.
+     * itself is not validated. extracerts is an empty list when the archive has no chain.
      *
-     * @return array{cert: string, pkey: string, extracerts?: list<string>}
+     * @return array{cert: string, pkey: string, extracerts: list<string>}
      *
      * @throws InvalidCertificateException
      */
@@ -55,7 +55,7 @@ final readonly class Pkcs12Reader
 
         $bundle = $this->read($content, $password);
         $options = [];
-        if (($bundle['extracerts'] ?? []) !== []) {
+        if ($bundle['extracerts'] !== []) {
             $options['extracerts'] = $bundle['extracerts'];
         }
 
@@ -72,7 +72,7 @@ final readonly class Pkcs12Reader
 
     /**
      * @param  array<array-key, mixed>  $bundle
-     * @return array{cert: string, pkey: string, extracerts?: list<string>}
+     * @return array{cert: string, pkey: string, extracerts: list<string>}
      *
      * @throws InvalidCertificateException
      */
@@ -84,12 +84,13 @@ final readonly class Pkcs12Reader
             throw new InvalidCertificateException('Could not decode PKCS#12 certificate: the archive must contain a certificate and its private key.');
         }
 
-        $identity = ['cert' => $cert, 'pkey' => $pkey];
-        if (isset($bundle['extracerts']) && is_array($bundle['extracerts'])) {
-            $identity['extracerts'] = array_values(array_filter($bundle['extracerts'], is_string(...)));
-        }
+        $chain = $bundle['extracerts'] ?? [];
 
-        return $identity;
+        return [
+            'cert' => $cert,
+            'pkey' => $pkey,
+            'extracerts' => is_array($chain) ? array_values(array_filter($chain, is_string(...))) : [],
+        ];
     }
 
     /** @return list<string> */
