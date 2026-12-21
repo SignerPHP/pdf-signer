@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace SignerPHP\PdfSigner\Tests\Unit;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use SignerPHP\PdfSigner\Application\Contract\SignatureProviderInterface;
 use SignerPHP\PdfSigner\Application\DTO\HashAlgorithm;
@@ -183,7 +184,7 @@ final class DetachedCmsAssemblerTest extends TestCase
         yield 'AD-RT assemble without timestamp' => [IcpBrasilPadesPolicy::AdRtV1_3, true];
     }
 
-    #[\PHPUnit\Framework\Attributes\DataProvider('signaturePolicyCompletionCases')]
+    #[DataProvider('signaturePolicyCompletionCases')]
     public function test_assemble_requires_mandatory_policy_timestamp(
         IcpBrasilPadesPolicy $policy,
         bool $mustReject,
@@ -209,7 +210,7 @@ final class DetachedCmsAssemblerTest extends TestCase
         }
     }
 
-    #[\PHPUnit\Framework\Attributes\DataProvider('signaturePolicyCompletionCases')]
+    #[DataProvider('signaturePolicyCompletionCases')]
     public function test_complete_requires_mandatory_policy_timestamp(
         IcpBrasilPadesPolicy $policy,
         bool $mustReject,
