@@ -52,6 +52,8 @@ final class SignerBuilder
 
     private ?SignaturePolicyIdentifierDto $signaturePolicy = null;
 
+    private ?int $reservedSignatureSize = null;
+
     public function __construct(
         private readonly PdfSigningService $service,
         private readonly ?PdfProtectionService $protectionService = null,
@@ -146,6 +148,23 @@ final class SignerBuilder
     public function withPdfPassword(#[\SensitiveParameter] string $password): self
     {
         $this->pdfPassword = $password;
+
+        return $this;
+    }
+
+    /**
+     * Bytes to keep in the PDF for the CMS signature. The default (128 KiB)
+     * fits long chains and LT/LTA material; a seal with one certificate and
+     * no timestamp fits in a few KiB, so a smaller value keeps files small.
+     * Signing fails with SignProcessException if the signature does not fit.
+     */
+    public function withReservedSignatureSize(int $bytes): self
+    {
+        if ($bytes < 1024) {
+            throw new SignerException('The reserved signature size must be at least 1024 bytes.');
+        }
+
+        $this->reservedSignatureSize = $bytes;
 
         return $this;
     }
@@ -289,6 +308,7 @@ final class SignerBuilder
                 $this->signaturePolicy,
                 // The protection just applied is opened with its user password; otherwise the caller's password.
                 $this->protection !== null ? $this->protection->userPassword : $this->pdfPassword,
+                $this->reservedSignatureSize,
             ),
         );
 

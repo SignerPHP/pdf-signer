@@ -13,6 +13,7 @@ use SignerPHP\PdfCore\Xref\Xref;
 use SignerPHP\PdfSigner\Application\Contract\SignatureProviderInterface;
 use SignerPHP\PdfSigner\Application\DTO\SignatureProfile;
 use SignerPHP\PdfSigner\Application\DTO\SigningContextDto;
+use SignerPHP\PdfSigner\Domain\Exception\SignProcessException;
 use SignerPHP\PdfSigner\Infrastructure\Native\Contract\ChainAwarePkcs7SignerInterface;
 use SignerPHP\PdfSigner\Infrastructure\Native\Contract\DocumentTimestampApplierInterface;
 use SignerPHP\PdfSigner\Infrastructure\Native\Contract\EncryptedDocumentTimestampApplierInterface;
@@ -52,6 +53,9 @@ final readonly class SignedBufferBuilder implements EncryptedSignedBufferBuilder
 
         $pdfDocument->updateModifyDate();
         $signature = $signatureHandler->generateSignatureInDocument();
+        if ($context->options->reservedSignatureSize !== null) {
+            $signature->withReservedContentsLength($context->options->reservedSignatureSize * 2);
+        }
 
         [$docToXref, $objectOffsets] = Xref::new()
             ->withPdfDocument($pdfDocument)
@@ -67,7 +71,10 @@ final readonly class SignedBufferBuilder implements EncryptedSignedBufferBuilder
         $signature['Contents'] = new PDFValueSimple('');
 
         $signableDocument = new Buffer($docToXref->raw().$signature->toPdfEntry().$docFromXref->raw());
-        $signatureContents = $this->signCms($signableDocument, $context, $signatureProvider);
+        $signatureContents = self::fitToReserved(
+            $this->signCms($signableDocument, $context, $signatureProvider),
+            $signature->getReservedContentsLength(),
+        );
 
         $signature['Contents'] = new PDFValueHexString($signatureContents);
         $docToXref->data($signature->toPdfEntry());
@@ -185,5 +192,41 @@ final readonly class SignedBufferBuilder implements EncryptedSignedBufferBuilder
         } else {
             throw new \LogicException('PAdES signing requires a profile-aware CMS signer.');
         }
+    }
+
+    /**
+     * The CMS signers pad their hex to the default reserved size. Cut it to the
+     * DER signature itself and pad it to the size this signature reserved.
+     */
+    private static function fitToReserved(string $hex, int $reservedLength): string
+    {
+        if (strlen($hex) <= $reservedLength) {
+            return str_pad($hex, $reservedLength, '0');
+        }
+
+        $length = self::derHexLength($hex);
+        if ($length > $reservedLength) {
+            throw new SignProcessException('CMS signature exceeds the reserved PDF signature size.');
+        }
+
+        return str_pad(substr($hex, 0, $length), $reservedLength, '0');
+    }
+
+    /** Hex characters taken by the DER element at the start of $hex. */
+    private static function derHexLength(string $hex): int
+    {
+        $first = hexdec(substr($hex, 2, 2));
+        if ($first < 0x80) {
+            return (2 + $first) * 2;
+        }
+
+        $bytes = $first & 0x7F;
+        if ($bytes === 0 || $bytes > 4) {
+            throw new SignProcessException('CMS signature has an unsupported DER length.');
+        }
+
+        $length = hexdec(substr($hex, 4, $bytes * 2));
+
+        return (2 + $bytes + $length) * 2;
     }
 }
