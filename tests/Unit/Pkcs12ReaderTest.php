@@ -259,11 +259,31 @@ final class Pkcs12ReaderTest extends TestCase
         self::fail('Expected InvalidCertificateException.');
     }
 
+    /** @return array{cert: string, pkey: string} */
+    private static function syntheticIdentity(): array
+    {
+        static $identity = null;
+        if ($identity === null) {
+            $config = ['digest_alg' => 'sha256', 'private_key_bits' => 2048, 'private_key_type' => OPENSSL_KEYTYPE_RSA];
+            $key = openssl_pkey_new($config);
+            self::assertNotFalse($key);
+            $request = openssl_csr_new(['commonName' => 'SignerPHP synthetic identity'], $key, $config);
+            self::assertNotFalse($request);
+            $certificate = openssl_csr_sign($request, null, $key, 1, $config);
+            self::assertNotFalse($certificate);
+            self::assertTrue(openssl_x509_export($certificate, $cert));
+            self::assertTrue(openssl_pkey_export($key, $pkey));
+            $identity = ['cert' => $cert, 'pkey' => $pkey];
+        }
+
+        return $identity;
+    }
+
     private function modernArchive(string $password): string
     {
-        $bundle = Signer::pkcs12(allowLegacyPkcs12: true)->read($this->legacyFixture(), self::LEGACY_PASSWORD);
+        $identity = self::syntheticIdentity();
         $modern = '';
-        self::assertTrue(openssl_pkcs12_export($bundle['cert'], $modern, $bundle['pkey'], $password));
+        self::assertTrue(openssl_pkcs12_export($identity['cert'], $modern, $identity['pkey'], $password));
 
         return $modern;
     }
@@ -271,11 +291,11 @@ final class Pkcs12ReaderTest extends TestCase
     /** Export a modern archive that holds only the certificate (-nokeys) or only the key (-nocerts). */
     private function incompleteArchive(string $option): string
     {
-        $bundle = Signer::pkcs12(allowLegacyPkcs12: true)->read($this->legacyFixture(), self::LEGACY_PASSWORD);
+        $identity = self::syntheticIdentity();
         $directory = sys_get_temp_dir().'/signerphp-pkcs12-'.bin2hex(random_bytes(6));
         self::assertTrue(mkdir($directory, 0700));
         try {
-            file_put_contents($directory.'/identity.pem', $bundle['cert'].$bundle['pkey']);
+            file_put_contents($directory.'/identity.pem', $identity['cert'].$identity['pkey']);
             $command = sprintf(
                 'openssl pkcs12 -export %s -in %s -passout pass:incomplete -out %s 2>&1',
                 $option,
