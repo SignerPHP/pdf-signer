@@ -189,6 +189,16 @@ final class Pkcs12ReaderTest extends TestCase
         self::assertSame(InvalidCertificateReason::WrongPassword, $this->reasonFor(static fn () => Signer::pkcs12(allowLegacyPkcs12: true)->read($legacy, 'incorrect')));
     }
 
+    /** The fixture has an empty password and no MAC. Decrypting it with the password "incorrect" yields valid padding. */
+    public function test_reason_tells_a_wrong_password_that_decrypts_to_valid_padding(): void
+    {
+        $content = (string) file_get_contents(__DIR__.'/../Fixtures/pkcs12/no-mac-wrong-password-valid-padding.pfx');
+
+        self::assertNotSame('', Signer::pkcs12()->read($content, '')['pkey']);
+        self::assertSame(InvalidCertificateReason::WrongPassword, $this->reasonFor(static fn () => Signer::pkcs12()->read($content, 'incorrect')));
+        self::assertSame(InvalidCertificateReason::Unreadable, $this->reasonFor(static fn () => Signer::pkcs12()->read(substr($content, 0, -40), 'incorrect')));
+    }
+
     public function test_reason_tells_that_legacy_support_is_disabled(): void
     {
         $legacy = $this->legacyFixture();
