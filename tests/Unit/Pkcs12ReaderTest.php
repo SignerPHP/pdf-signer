@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace SignerPHP\PdfSigner\Tests\Unit;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use SignerPHP\PdfSigner\Domain\Exception\InvalidCertificateException;
 use SignerPHP\PdfSigner\Domain\Exception\InvalidCertificateReason;
@@ -173,59 +174,71 @@ final class Pkcs12ReaderTest extends TestCase
         Signer::pkcs12()->normalize($content, 'incomplete');
     }
 
-    public function test_reason_tells_a_wrong_password_on_a_modern_archive(): void
+    /** @param callable(self): string $archive */
+    #[DataProvider('rejectedArchives')]
+    public function test_reason_tells_why_an_archive_is_rejected(callable $archive, string $password, bool $allowLegacyPkcs12, InvalidCertificateReason $expected): void
     {
-        $modern = $this->modernArchive('modern');
+        $content = $archive($this);
+        $reader = Signer::pkcs12($allowLegacyPkcs12);
 
-        self::assertSame(InvalidCertificateReason::WrongPassword, $this->reasonFor(static fn () => Signer::pkcs12()->read($modern, 'incorrect')));
-        self::assertSame(InvalidCertificateReason::WrongPassword, $this->reasonFor(static fn () => Signer::pkcs12(allowLegacyPkcs12: true)->normalize($modern, 'incorrect')));
+        self::assertSame($expected, $this->reasonFor(static fn () => $reader->read($content, $password)));
+        self::assertSame($expected, $this->reasonFor(static fn () => $reader->normalize($content, $password)));
     }
 
-    public function test_reason_tells_a_wrong_password_on_a_legacy_archive(): void
+    /** @return iterable<string, array{callable(self): string, string, bool, InvalidCertificateReason}> */
+    public static function rejectedArchives(): iterable
     {
-        $legacy = $this->legacyFixture();
+        $modern = static fn (self $test): string => $test->modernArchive('modern');
+        $legacy = static fn (self $test): string => $test->legacyFixture();
+        $truncated = static fn (callable $archive): callable => static fn (self $test): string => substr($archive($test), 0, -40);
+        $noMac = static fn (string $name): callable => static fn (): string => self::noMacFixture($name);
 
-        self::assertSame(InvalidCertificateReason::WrongPassword, $this->reasonFor(static fn () => Signer::pkcs12()->read($legacy, 'incorrect')));
-        self::assertSame(InvalidCertificateReason::WrongPassword, $this->reasonFor(static fn () => Signer::pkcs12(allowLegacyPkcs12: true)->read($legacy, 'incorrect')));
+        // These do not depend on the legacy policy.
+        foreach (['legacy disabled' => false, 'legacy allowed' => true] as $policy => $allowLegacy) {
+            yield "wrong password, modern archive, $policy" => [$modern, 'incorrect', $allowLegacy, InvalidCertificateReason::WrongPassword];
+            yield "wrong password, legacy archive, $policy" => [$legacy, 'incorrect', $allowLegacy, InvalidCertificateReason::WrongPassword];
+            yield "wrong password, no MAC, decrypts to invalid padding, $policy" => [$noMac('invalid-padding'), 'incorrect', $allowLegacy, InvalidCertificateReason::WrongPassword];
+            yield "wrong password, no MAC, decrypts to valid padding, $policy" => [$noMac('valid-padding'), 'incorrect', $allowLegacy, InvalidCertificateReason::WrongPassword];
+
+            yield "not a PKCS#12 archive, $policy" => [static fn (): string => 'not-a-pkcs12-archive', 'secret', $allowLegacy, InvalidCertificateReason::Unreadable];
+            yield "empty content, $policy" => [static fn (): string => '', 'secret', $allowLegacy, InvalidCertificateReason::Unreadable];
+            yield "truncated modern archive, $policy" => [$truncated($modern), 'modern', $allowLegacy, InvalidCertificateReason::Unreadable];
+            yield "truncated archive without MAC, $policy" => [$truncated($noMac('valid-padding')), 'incorrect', $allowLegacy, InvalidCertificateReason::Unreadable];
+
+            yield "missing private key, $policy" => [static fn (self $test): string => $test->incompleteArchive('-nokeys'), 'incomplete', $allowLegacy, InvalidCertificateReason::MissingCertificateOrKey];
+            yield "missing certificate, $policy" => [static fn (self $test): string => $test->incompleteArchive('-nocerts'), 'incomplete', $allowLegacy, InvalidCertificateReason::MissingCertificateOrKey];
+        }
+
+        yield 'legacy archive, legacy disabled' => [$legacy, self::LEGACY_PASSWORD, false, InvalidCertificateReason::LegacyPkcs12Disabled];
+        $longPassword = str_repeat('p', 40);
+        yield 'legacy archive outside the supported profile' => [static fn (self $test): string => $test->legacyArchiveWithChain($longPassword), $longPassword, true, InvalidCertificateReason::UnsupportedLegacyPkcs12];
     }
 
-    /** The fixture has an empty password and no MAC. Decrypting it with the password "incorrect" yields valid padding. */
-    public function test_reason_tells_a_wrong_password_that_decrypts_to_valid_padding(): void
+    #[DataProvider('archivesWithoutMac')]
+    public function test_accepts_the_right_password_for_an_archive_without_mac(string $name): void
     {
-        $content = (string) file_get_contents(__DIR__.'/../Fixtures/pkcs12/no-mac-wrong-password-valid-padding.pfx');
+        if (OPENSSL_VERSION_NUMBER < 0x30000000) {
+            self::markTestSkipped('OpenSSL before 3.0 does not read archives without a MAC.');
+        }
+        $content = self::noMacFixture($name);
 
-        self::assertNotSame('', Signer::pkcs12()->read($content, '')['pkey']);
-        self::assertSame(InvalidCertificateReason::WrongPassword, $this->reasonFor(static fn () => Signer::pkcs12()->read($content, 'incorrect')));
-        self::assertSame(InvalidCertificateReason::Unreadable, $this->reasonFor(static fn () => Signer::pkcs12()->read(substr($content, 0, -40), 'incorrect')));
+        self::assertSame($content, Signer::pkcs12()->normalize($content, ''));
+        $bundle = Signer::pkcs12()->read($content, '');
+        self::assertTrue(openssl_x509_check_private_key($bundle['cert'], $bundle['pkey']));
     }
 
-    public function test_reason_tells_that_legacy_support_is_disabled(): void
+    /** @return iterable<string, array{string}> */
+    public static function archivesWithoutMac(): iterable
     {
-        $legacy = $this->legacyFixture();
-
-        self::assertSame(InvalidCertificateReason::LegacyPkcs12Disabled, $this->reasonFor(static fn () => Signer::pkcs12()->normalize($legacy, self::LEGACY_PASSWORD)));
+        yield 'invalid padding fixture' => ['invalid-padding'];
+        yield 'valid padding fixture' => ['valid-padding'];
     }
 
-    public function test_reason_tells_a_legacy_archive_outside_the_supported_profile(): void
+    public function test_reason_tells_a_failed_reexport(): void
     {
-        $password = str_repeat('p', 40);
-        $legacy = $this->legacyArchiveWithChain($password);
-
-        self::assertSame(InvalidCertificateReason::UnsupportedLegacyPkcs12, $this->reasonFor(static fn () => Signer::pkcs12(allowLegacyPkcs12: true)->read($legacy, $password)));
-    }
-
-    public function test_reason_tells_an_unreadable_archive(): void
-    {
-        self::assertSame(InvalidCertificateReason::Unreadable, $this->reasonFor(static fn () => Signer::pkcs12(allowLegacyPkcs12: true)->read('not-a-pkcs12-archive', 'secret')));
-    }
-
-    public function test_reason_tells_a_missing_key_and_a_failed_reexport(): void
-    {
-        $incomplete = $this->incompleteArchive('-nokeys');
-        self::assertSame(InvalidCertificateReason::MissingCertificateOrKey, $this->reasonFor(static fn () => Signer::pkcs12()->read($incomplete, 'incomplete')));
-
         $legacy = $this->legacyFixture();
         PresentationFunctionOverrideState::$forcePkcs12ExportFalse = true;
+
         self::assertSame(InvalidCertificateReason::ExportFailed, $this->reasonFor(static fn () => Signer::pkcs12(allowLegacyPkcs12: true)->normalize($legacy, self::LEGACY_PASSWORD)));
     }
 
@@ -283,6 +296,15 @@ final class Pkcs12ReaderTest extends TestCase
         self::assertTrue(openssl_pkcs12_read($content, $native, 'incomplete'));
 
         return $content;
+    }
+
+    /**
+     * Archives with an empty password and no MAC, named after the padding that the
+     * password "incorrect" decrypts to. The salt is fixed, so the result never varies.
+     */
+    private static function noMacFixture(string $name): string
+    {
+        return (string) file_get_contents(__DIR__."/../Fixtures/pkcs12/no-mac-$name.pfx");
     }
 
     private function legacyFixture(): string
