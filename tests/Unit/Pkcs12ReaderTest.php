@@ -192,6 +192,7 @@ final class Pkcs12ReaderTest extends TestCase
         $legacy = static fn (self $test): string => $test->legacyFixture();
         $truncated = static fn (callable $archive): callable => static fn (self $test): string => substr($archive($test), 0, -40);
         $noMac = static fn (string $name): callable => static fn (): string => self::noMacFixture($name);
+        $malformedKey = static fn (): string => (string) file_get_contents(__DIR__.'/../Fixtures/pkcs12/valid-mac-malformed-key.pfx');
 
         // These do not depend on the legacy policy.
         foreach (['legacy disabled' => false, 'legacy allowed' => true] as $policy => $allowLegacy) {
@@ -204,6 +205,9 @@ final class Pkcs12ReaderTest extends TestCase
             yield "empty content, $policy" => [static fn (): string => '', 'secret', $allowLegacy, InvalidCertificateReason::Unreadable];
             yield "truncated modern archive, $policy" => [$truncated($modern), 'modern', $allowLegacy, InvalidCertificateReason::Unreadable];
             yield "truncated archive without MAC, $policy" => [$truncated($noMac('valid-padding')), 'incorrect', $allowLegacy, InvalidCertificateReason::Unreadable];
+
+            yield "right password, valid MAC, malformed key, $policy" => [$malformedKey, 'malformed', $allowLegacy, InvalidCertificateReason::Unreadable];
+            yield "wrong password, valid MAC, malformed key, $policy" => [$malformedKey, 'incorrect', $allowLegacy, InvalidCertificateReason::WrongPassword];
 
             yield "missing private key, $policy" => [static fn (self $test): string => $test->incompleteArchive('-nokeys'), 'incomplete', $allowLegacy, InvalidCertificateReason::MissingCertificateOrKey];
             yield "missing certificate, $policy" => [static fn (self $test): string => $test->incompleteArchive('-nocerts'), 'incomplete', $allowLegacy, InvalidCertificateReason::MissingCertificateOrKey];

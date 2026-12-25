@@ -6,6 +6,7 @@ namespace SignerPHP\PdfSigner\Infrastructure\Legacy;
 
 use SignerPHP\PdfSigner\Domain\Exception\InvalidCertificateException;
 use SignerPHP\PdfSigner\Domain\Exception\InvalidCertificateReason;
+use SignerPHP\PdfSigner\Infrastructure\Native\Service\Cms\Asn1Node;
 
 /**
  * Reads modern PKCS#12 natively, with an in-memory compatibility path for legacy ciphers.
@@ -55,7 +56,7 @@ final readonly class OpenSslPkcs12Reader
             throw InvalidCertificateException::because($reason, $message);
         }
 
-        throw InvalidCertificateException::because(self::isPasswordFailure($errors) ? InvalidCertificateReason::WrongPassword : InvalidCertificateReason::Unreadable, $message);
+        throw InvalidCertificateException::because(self::isPasswordFailure($errors, $content) ? InvalidCertificateReason::WrongPassword : InvalidCertificateReason::Unreadable, $message);
     }
 
     /**
@@ -67,14 +68,24 @@ final readonly class OpenSslPkcs12Reader
      *
      * @param  list<string>  $errors
      */
-    private static function isPasswordFailure(array $errors): bool
+    private static function isPasswordFailure(array $errors, #[\SensitiveParameter] string $content): bool
     {
         $log = implode("\n", $errors);
 
         return str_contains($log, 'mac verify failure')
             || str_contains($log, 'bad decrypt')
             || str_contains($log, 'pkcs12 cipherfinal error')
-            || (str_contains($log, 'asn1 encoding routines') && str_contains($log, 'PKCS12 routines::decode error'));
+            || (str_contains($log, 'asn1 encoding routines') && str_contains($log, 'PKCS12 routines::decode error')
+                && self::hasNoMac($content));
+    }
+
+    private static function hasNoMac(#[\SensitiveParameter] string $content): bool
+    {
+        try {
+            return count(Asn1Node::read($content)->expectTag(Asn1Node::TAG_SEQUENCE)->children()) === 2;
+        } catch (\UnexpectedValueException) {
+            return false;
+        }
     }
 
     /** @param list<string> $errors */
