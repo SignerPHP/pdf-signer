@@ -49,7 +49,6 @@ final class CurlHttpClient implements HttpClientInterface
         $errno = curl_errno($ch);
         $error = $errno !== 0 ? curl_error($ch) : null;
         $status = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
-        curl_close($ch);
 
         return new HttpResponse($status, is_string($raw) ? $raw : '', $error);
     }

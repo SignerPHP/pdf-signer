@@ -15,7 +15,6 @@ final class DocumentTimestampApplierInternalsTest extends TestCase
     {
         $applier = new DocumentTimestampApplier;
         $method = new \ReflectionMethod($applier, 'normalizeTimestampHexSize');
-        $method->setAccessible(true);
 
         $normalized = $method->invoke($applier, 'ab12');
 
@@ -27,7 +26,6 @@ final class DocumentTimestampApplierInternalsTest extends TestCase
     {
         $applier = new DocumentTimestampApplier;
         $method = new \ReflectionMethod($applier, 'normalizeTimestampHexSize');
-        $method->setAccessible(true);
 
         $this->expectException(SignProcessException::class);
         $this->expectExceptionMessage('RFC3161 timestamp token is not valid hex.');
@@ -38,7 +36,6 @@ final class DocumentTimestampApplierInternalsTest extends TestCase
     {
         $applier = new DocumentTimestampApplier;
         $method = new \ReflectionMethod($applier, 'normalizeTimestampHexSize');
-        $method->setAccessible(true);
 
         $this->expectException(SignProcessException::class);
         $this->expectExceptionMessage('Empty RFC3161 timestamp token.');
@@ -49,7 +46,6 @@ final class DocumentTimestampApplierInternalsTest extends TestCase
     {
         $applier = new DocumentTimestampApplier;
         $method = new \ReflectionMethod($applier, 'normalizeTimestampHexSize');
-        $method->setAccessible(true);
 
         $this->expectException(SignProcessException::class);
         $this->expectExceptionMessage('RFC3161 token exceeds reserved signature size');
@@ -60,7 +56,6 @@ final class DocumentTimestampApplierInternalsTest extends TestCase
     {
         $applier = new DocumentTimestampApplier;
         $method = new \ReflectionMethod($applier, 'extractByteRangeValues');
-        $method->setAccessible(true);
 
         $values = $method->invoke($applier, '[0 10 20 30]');
 
@@ -71,7 +66,6 @@ final class DocumentTimestampApplierInternalsTest extends TestCase
     {
         $applier = new DocumentTimestampApplier;
         $method = new \ReflectionMethod($applier, 'extractByteRangeValues');
-        $method->setAccessible(true);
 
         $this->expectException(SignProcessException::class);
         $this->expectExceptionMessage('Could not parse ByteRange for document timestamp.');
