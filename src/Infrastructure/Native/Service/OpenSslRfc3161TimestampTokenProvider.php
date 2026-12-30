@@ -517,6 +517,6 @@ final class OpenSslRfc3161TimestampTokenProvider implements TimestampTokenProvid
 
     private function oidContents(string $oid): string
     {
-        return substr(Der::objectIdentifier($oid), 2);
+        return $this->exact(Der::objectIdentifier($oid), 0x06, 'OID');
     }
 }

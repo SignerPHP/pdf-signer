@@ -47,7 +47,7 @@ final class OpenSslRfc3161TimestampTokenProviderTest extends TestCase
             '[tsa]', 'default_tsa = t', '[t]',
             'serial = '.self::$dir.'/serial', 'crypto_device = builtin',
             'signer_cert = '.self::$dir.'/tsa.crt', 'signer_key = '.self::$dir.'/tsa.key', 'certs = '.self::$dir.'/ca.crt',
-            'signer_digest = sha256', 'default_policy = 1.2.3.4.1', 'other_policies = 1.2.3.4.5', 'digests = sha224, sha256, sha384, sha512', 'ess_cert_id_alg = sha256', '',
+            'signer_digest = sha256', 'default_policy = 1.2.3.4.1', 'other_policies = '.implode(', ', array_column(self::policies(), 0)), 'digests = sha224, sha256, sha384, sha512', 'ess_cert_id_alg = sha256', '',
         ]));
         file_put_contents(self::$dir.'/serial', "01\n");
         file_put_contents(self::$dir.'/covered.bin', self::COVERED);
@@ -158,18 +158,31 @@ final class OpenSslRfc3161TimestampTokenProviderTest extends TestCase
         self::assertStringNotContainsString((string) file_get_contents(self::$dir.'/tsa.der'), (string) hex2bin($hex));
     }
 
-    public function test_request_asks_for_the_policy(): void
+    #[DataProvider('policies')]
+    public function test_request_asks_for_the_policy(string $policy): void
     {
         $client = $this->tsaClient();
 
         $hex = (new OpenSslRfc3161TimestampTokenProvider($client))->requestTokenHex(
             self::DOCUMENT,
             [0, 4, 8, 4],
-            new TimestampOptionsDto(tsaUrl: self::TSA_URL, policyOid: '1.2.3.4.5'),
+            new TimestampOptionsDto(tsaUrl: self::TSA_URL, policyOid: $policy),
         );
 
-        self::assertStringContainsString(Der::objectIdentifier('1.2.3.4.5'), (string) hex2bin($hex));
+        self::assertStringContainsString(Der::objectIdentifier($policy), (string) hex2bin($hex));
         self::assertStringNotContainsString(Der::objectIdentifier('1.2.3.4.1'), (string) hex2bin($hex));
+    }
+
+    /**
+     * @return array<string, array{string}>
+     */
+    public static function policies(): array
+    {
+        return [
+            'common' => ['1.2.3.4.5'],
+            'made from a UUID' => ['2.25.340282366920938463463374607431768211455'],
+            'long' => ['1.2.'.str_repeat('128.', 63).'1'],
+        ];
     }
 
     public function test_request_token_hex_reports_a_policy_the_tsa_does_not_accept(): void

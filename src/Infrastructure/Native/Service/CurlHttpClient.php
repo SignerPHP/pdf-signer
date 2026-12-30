@@ -12,6 +12,9 @@ final class CurlHttpClient implements ClientCertificateHttpClientInterface
 {
     private ?ClientCertificateDto $clientCertificate = null;
 
+    /** @param  string|null  $tlsLibrary  as in curl_version()['ssl_version'], which is the default */
+    public function __construct(private readonly ?string $tlsLibrary = null) {}
+
     public function withClientCertificate(ClientCertificateDto $certificate): self
     {
         $client = clone $this;
@@ -57,11 +60,18 @@ final class CurlHttpClient implements ClientCertificateHttpClientInterface
         }
 
         if ($this->clientCertificate !== null) {
-            curl_setopt_array($ch, [
+            // GnuTLS ignores a certificate given in memory, and the request would go without it.
+            if ($this->usesGnuTls()) {
+                return new HttpResponse(0, '', 'libcurl with GnuTLS cannot send the client certificate');
+            }
+            $accepted = curl_setopt_array($ch, [
                 CURLOPT_SSLCERTTYPE => 'P12',
                 CURLOPT_SSLCERT_BLOB => $this->clientCertificate->pkcs12,
                 CURLOPT_KEYPASSWD => $this->clientCertificate->password,
             ]);
+            if (! $accepted) {
+                return new HttpResponse(0, '', 'libcurl refused the client certificate');
+            }
         }
 
         $raw = curl_exec($ch);
@@ -71,5 +81,13 @@ final class CurlHttpClient implements ClientCertificateHttpClientInterface
         curl_close($ch);
 
         return new HttpResponse($status, is_string($raw) ? $raw : '', $error);
+    }
+
+    private function usesGnuTls(): bool
+    {
+        $libraries = $this->tlsLibrary ?? (string) (curl_version()['ssl_version'] ?? '');
+
+        // With more than one library, those not in use are in parentheses.
+        return str_contains((string) preg_replace('/\([^)]*\)/', '', $libraries), 'GnuTLS');
     }
 }

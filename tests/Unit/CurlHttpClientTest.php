@@ -103,6 +103,35 @@ final class CurlHttpClientTest extends TestCase
         }
     }
 
+    #[DataProvider('certificatesThatCannotBeSent')]
+    public function test_does_not_send_the_request_without_the_client_certificate(string $tlsLibrary, string $pkcs12): void
+    {
+        $server = stream_socket_server('tcp://127.0.0.1:0');
+        self::assertIsResource($server);
+        $client = (new CurlHttpClient($tlsLibrary))->withClientCertificate(new ClientCertificateDto($pkcs12, 'secret'));
+
+        $response = $client->request('GET', 'http://'.stream_socket_get_name($server, false).'/', timeoutSeconds: 1);
+
+        self::assertSame(0, $response->statusCode);
+        self::assertNotNull($response->transportError);
+        $read = [$server];
+        $none = null;
+        self::assertSame(0, stream_select($read, $none, $none, 0), 'No connection was made');
+        fclose($server);
+    }
+
+    /**
+     * @return array<string, array{string, string}>
+     */
+    public static function certificatesThatCannotBeSent(): array
+    {
+        return [
+            'GnuTLS' => ['GnuTLS/3.8.3', 'archive'],
+            'GnuTLS in use among others' => ['(OpenSSL/3.0.13) GnuTLS/3.8.3', 'archive'],
+            'larger than libcurl accepts' => ['OpenSSL/3.0.13 (GnuTLS/3.8.3)', str_repeat('x', 8000001)],
+        ];
+    }
+
     /**
      * @return array<string, array{string, bool}>
      */

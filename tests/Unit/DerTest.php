@@ -18,6 +18,27 @@ final class DerTest extends TestCase
         Der::objectIdentifier('1');
     }
 
+    #[DataProvider('objectIdentifiers')]
+    public function test_object_identifier_encodes_as_openssl_does(string $oid, string $hex): void
+    {
+        self::assertSame($hex, bin2hex(Der::objectIdentifier($oid)));
+    }
+
+    /**
+     * @return array<string, array{string, string}>
+     */
+    public static function objectIdentifiers(): array
+    {
+        return [
+            'small arcs' => ['1.2.3', '06022a03'],
+            'first arc 0' => ['0.39', '060127'],
+            'two bytes' => ['2.999.3', '0603883703'],
+            'arc of a UUID' => ['2.25.340282366920938463463374607431768211455', '06146983ffffffffffffffffffffffffffffffffff7f'],
+            'second arc larger than an int' => ['2.9223372036854775807.0', '060b8180808080808080804f00'],
+            'limits of one and two bytes' => ['1.2.128.127.16384', '06072a81007f818000'],
+        ];
+    }
+
     /**
      * @return array<string, array{0:string, 1:int, 2:string}>
      */
