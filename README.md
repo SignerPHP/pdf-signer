@@ -44,7 +44,7 @@ See [CMS attributes and profile limitations](docs/pades-cms-profiles.md) for pre
 
 ## Requirements
 
-- PHP `^8.2`
+- PHP `^8.3`
 - `ext-openssl`
 - `ext-curl`
 - recommended: `ext-zlib` and `ext-fileinfo`

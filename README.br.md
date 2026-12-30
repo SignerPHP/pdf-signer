@@ -42,7 +42,7 @@ Consulte [atributos CMS e limitações de perfis](docs/pades-cms-profiles.md) pa
 
 ## Requisitos
 
-- PHP `^8.2`
+- PHP `^8.3`
 - `ext-openssl`
 - `ext-curl`
 - recomendado: `ext-zlib` e `ext-fileinfo`
