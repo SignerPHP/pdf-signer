@@ -8,6 +8,9 @@ use SignerPHP\PdfSigner\Application\DTO\TimestampConnectionResultDto;
 use SignerPHP\PdfSigner\Application\DTO\TimestampOptionsDto;
 use SignerPHP\PdfSigner\Application\Service\TimestampService;
 use SignerPHP\PdfSigner\Domain\Exception\SignerException;
+use SignerPHP\PdfSigner\Infrastructure\Native\Contract\EncryptedDocumentTimestampApplierInterface;
+use SignerPHP\PdfSigner\Infrastructure\Native\Service\DocumentTimestampApplier;
+use SignerPHP\PdfSigner\Infrastructure\Native\Service\Encryption\EncryptedPdfDocument;
 
 final class TimestampBuilder
 {
@@ -17,6 +20,7 @@ final class TimestampBuilder
 
     public function __construct(
         private readonly TimestampService $service,
+        private readonly EncryptedDocumentTimestampApplierInterface $documentTimestampApplier = new DocumentTimestampApplier,
     ) {}
 
     public static function new(?TimestampService $service = null): self
@@ -51,6 +55,21 @@ final class TimestampBuilder
     public function testConnection(?string $probeContent = null): TimestampConnectionResultDto
     {
         return $this->service->testConnection($this->requireOptions(), $probeContent);
+    }
+
+    /**
+     * Appends a document timestamp to the PDF given to withContent(), signed or not, without signing it.
+     * The previous bytes are kept, so the signatures already there stay valid.
+     */
+    public function timestampPdf(#[\SensitiveParameter] ?string $pdfPassword = null): string
+    {
+        $content = $this->requireContent();
+        $options = $this->requireOptions();
+        $encrypted = EncryptedPdfDocument::openIfEncrypted($content, $pdfPassword);
+
+        return $encrypted === null
+            ? $this->documentTimestampApplier->apply($content, $options)
+            : $this->documentTimestampApplier->applyToEncrypted($encrypted, $options)->content();
     }
 
     private function requireOptions(): TimestampOptionsDto

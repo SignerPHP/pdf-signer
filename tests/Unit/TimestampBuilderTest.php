@@ -4,12 +4,17 @@ declare(strict_types=1);
 
 namespace SignerPHP\PdfSigner\Tests\Unit;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use SignerPHP\PdfSigner\Application\DTO\ProtectionOptionsDto;
 use SignerPHP\PdfSigner\Application\DTO\TimestampOptionsDto;
 use SignerPHP\PdfSigner\Application\Service\TimestampService;
 use SignerPHP\PdfSigner\Domain\Exception\SignerException;
 use SignerPHP\PdfSigner\Infrastructure\Native\Contract\TimestampTokenProviderInterface;
+use SignerPHP\PdfSigner\Infrastructure\Native\Service\DocumentTimestampApplier;
+use SignerPHP\PdfSigner\Presentation\Signer;
 use SignerPHP\PdfSigner\Presentation\TimestampBuilder;
+use SignerPHP\PdfSigner\Tests\Support\PdfFixtureFactory;
 
 final class TimestampBuilderTest extends TestCase
 {
@@ -73,5 +78,59 @@ final class TimestampBuilderTest extends TestCase
             ->requestTokenBase64();
 
         self::assertSame('QUI=', $base64);
+    }
+
+    #[DataProvider('pdfs')]
+    public function test_timestamps_a_pdf_without_signing_it(\Closure $pdf, ?string $password, int $signatures): void
+    {
+        $original = $pdf();
+        $provider = new class implements TimestampTokenProviderInterface
+        {
+            public string $covered = '';
+
+            public function requestTokenHex(string $signableDocument, array $byteRange, TimestampOptionsDto $options): string
+            {
+                $this->covered = substr($signableDocument, $byteRange[0], $byteRange[1]).substr($signableDocument, $byteRange[2], $byteRange[3]);
+
+                return 'ABCDEF';
+            }
+        };
+
+        $timestamped = (new TimestampBuilder(new TimestampService, new DocumentTimestampApplier(timestampTokenProvider: $provider)))
+            ->withOptions(new TimestampOptionsDto('https://tsa.example'))
+            ->withContent($original)
+            ->timestampPdf($password);
+
+        self::assertStringStartsWith($original, $timestamped);
+        self::assertSame($provider->covered, preg_replace('/<ABCDEF0+>/', '', $timestamped), 'The token covers the whole file.');
+        $entries = Signer::signatureFields($timestamped, $password);
+        self::assertCount($signatures + 1, $entries);
+        self::assertStringContainsString('/ETSI.RFC3161', substr($timestamped, strlen($original)));
+    }
+
+    /**
+     * @return array<string, array{\Closure(): string, ?string, int}>
+     */
+    public static function pdfs(): array
+    {
+        return [
+            'unsigned' => [PdfFixtureFactory::minimalPdf(...), null, 0],
+            'signed' => [static fn (): string => Signer::signer()
+                ->withPdfContent(PdfFixtureFactory::minimalPdf())
+                ->withCertificatePath(__DIR__.'/../../exemplos/cert.pfx', '1234**')
+                ->withoutDefaultAppearance()
+                ->sign(), null, 1],
+            'encrypted' => [static fn (): string => Signer::protection()
+                ->withPdfContent(PdfFixtureFactory::minimalPdf())
+                ->withProtection(new ProtectionOptionsDto(ownerPassword: 'owner', userPassword: 'user'))
+                ->protect(), 'user', 0],
+        ];
+    }
+
+    public function test_timestamping_a_pdf_requires_content(): void
+    {
+        $this->expectException(SignerException::class);
+
+        TimestampBuilder::new()->withOptions(new TimestampOptionsDto('https://tsa.example'))->timestampPdf();
     }
 }

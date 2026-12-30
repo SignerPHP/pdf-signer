@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace SignerPHP\PdfSigner\Presentation;
 
+use SignerPHP\PdfSigner\Application\DTO\SignatureFieldDto;
 use SignerPHP\PdfSigner\Application\Service\PdfProtectionService;
 use SignerPHP\PdfSigner\Application\Service\PdfSignatureValidationService;
 use SignerPHP\PdfSigner\Application\Service\PdfSigningService;
@@ -13,6 +14,7 @@ use SignerPHP\PdfSigner\Infrastructure\Legacy\OpenSslPkcs12Reader;
 use SignerPHP\PdfSigner\Infrastructure\Native\NativePdfProtectionEngine;
 use SignerPHP\PdfSigner\Infrastructure\Native\NativePdfSignatureValidationEngine;
 use SignerPHP\PdfSigner\Infrastructure\Native\NativePdfSigningEngine;
+use SignerPHP\PdfSigner\Infrastructure\Native\Service\SignatureFieldReader;
 
 final class Signer
 {
@@ -33,6 +35,16 @@ final class Signer
     public static function pkcs12(bool $allowLegacyPkcs12 = false): Pkcs12Reader
     {
         return new Pkcs12Reader($allowLegacyPkcs12);
+    }
+
+    /**
+     * The signature fields of a PDF, signed or not. The password is needed only when the PDF asks for one to open.
+     *
+     * @return list<SignatureFieldDto>
+     */
+    public static function signatureFields(string $pdfContent, #[\SensitiveParameter] ?string $pdfPassword = null): array
+    {
+        return (new SignatureFieldReader)->read($pdfContent, $pdfPassword);
     }
 
     public static function externalSigner(): ExternalSignerBuilder

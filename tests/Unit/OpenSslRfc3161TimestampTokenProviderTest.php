@@ -6,6 +6,7 @@ namespace SignerPHP\PdfSigner\Tests\Unit;
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use SignerPHP\PdfSigner\Application\DTO\ClientCertificateDto;
 use SignerPHP\PdfSigner\Application\DTO\TimestampOptionsDto;
 use SignerPHP\PdfSigner\Domain\Exception\SignProcessException;
 use SignerPHP\PdfSigner\Infrastructure\Native\Contract\HttpClientInterface;
@@ -46,7 +47,7 @@ final class OpenSslRfc3161TimestampTokenProviderTest extends TestCase
             '[tsa]', 'default_tsa = t', '[t]',
             'serial = '.self::$dir.'/serial', 'crypto_device = builtin',
             'signer_cert = '.self::$dir.'/tsa.crt', 'signer_key = '.self::$dir.'/tsa.key', 'certs = '.self::$dir.'/ca.crt',
-            'signer_digest = sha256', 'default_policy = 1.2.3.4.1', 'digests = sha224, sha256, sha384, sha512', 'ess_cert_id_alg = sha256', '',
+            'signer_digest = sha256', 'default_policy = 1.2.3.4.1', 'other_policies = 1.2.3.4.5', 'digests = sha224, sha256, sha384, sha512', 'ess_cert_id_alg = sha256', '',
         ]));
         file_put_contents(self::$dir.'/serial', "01\n");
         file_put_contents(self::$dir.'/covered.bin', self::COVERED);
@@ -155,6 +156,76 @@ final class OpenSslRfc3161TimestampTokenProviderTest extends TestCase
         self::assertSame(0x02, $tag);
         self::assertSame(strlen($request), $offset, 'certReq FALSE is the DEFAULT and is not encoded.');
         self::assertStringNotContainsString((string) file_get_contents(self::$dir.'/tsa.der'), (string) hex2bin($hex));
+    }
+
+    public function test_request_asks_for_the_policy(): void
+    {
+        $client = $this->tsaClient();
+
+        $hex = (new OpenSslRfc3161TimestampTokenProvider($client))->requestTokenHex(
+            self::DOCUMENT,
+            [0, 4, 8, 4],
+            new TimestampOptionsDto(tsaUrl: self::TSA_URL, policyOid: '1.2.3.4.5'),
+        );
+
+        self::assertStringContainsString(Der::objectIdentifier('1.2.3.4.5'), (string) hex2bin($hex));
+        self::assertStringNotContainsString(Der::objectIdentifier('1.2.3.4.1'), (string) hex2bin($hex));
+    }
+
+    public function test_request_token_hex_reports_a_policy_the_tsa_does_not_accept(): void
+    {
+        $this->expectException(SignProcessException::class);
+        $this->expectExceptionMessage('unacceptedPolicy');
+
+        (new OpenSslRfc3161TimestampTokenProvider($this->tsaClient()))->requestTokenHex(
+            self::DOCUMENT,
+            [0, 4, 8, 4],
+            new TimestampOptionsDto(tsaUrl: self::TSA_URL, policyOid: '1.2.3.4.9'),
+        );
+    }
+
+    public function test_request_token_hex_rejects_a_token_with_another_policy(): void
+    {
+        $client = $this->tsaClient(transform: static fn (string $reply): string => str_replace(
+            Der::objectIdentifier('1.2.3.4.5'),
+            Der::objectIdentifier('1.2.3.4.1'),
+            $reply,
+        ));
+
+        $this->expectException(SignProcessException::class);
+
+        (new OpenSslRfc3161TimestampTokenProvider($client))->requestTokenHex(
+            self::DOCUMENT,
+            [0, 4, 8, 4],
+            new TimestampOptionsDto(tsaUrl: self::TSA_URL, policyOid: '1.2.3.4.5'),
+        );
+    }
+
+    #[DataProvider('invalidPolicies')]
+    public function test_an_invalid_policy_is_refused(string $policy): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+
+        new TimestampOptionsDto(tsaUrl: self::TSA_URL, policyOid: $policy);
+    }
+
+    /**
+     * @return array<string, array{string}>
+     */
+    public static function invalidPolicies(): array
+    {
+        return ['empty' => [''], 'one arc' => ['1'], 'text' => ['policy'], 'first arc' => ['3.1'], 'second arc' => ['1.40'], 'leading zero' => ['1.2.03'], 'line break' => ["1.2.3\n"]];
+    }
+
+    public function test_a_client_certificate_requires_a_client_that_supports_it(): void
+    {
+        $this->expectException(\LogicException::class);
+
+        (new OpenSslRfc3161TimestampTokenProvider($this->tsaClient()))->requestTokenHex(
+            self::DOCUMENT,
+            [0, 4, 8, 4],
+            new TimestampOptionsDto(tsaUrl: self::TSA_URL, clientCertificate: new ClientCertificateDto('p12', 'secret')),
+        );
     }
 
     public function test_request_token_hex_throws_for_unsupported_hash_algorithm(): void

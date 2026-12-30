@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace SignerPHP\PdfSigner\Tests\Unit;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use SignerPHP\PdfSigner\Application\Contract\CertificateValidatorInterface;
 use SignerPHP\PdfSigner\Application\Contract\DefaultTimestampOptionsProviderInterface;
@@ -25,7 +26,10 @@ use SignerPHP\PdfSigner\Application\Service\PdfProtectionService;
 use SignerPHP\PdfSigner\Application\Service\PdfSigningService;
 use SignerPHP\PdfSigner\Domain\Exception\SignerException;
 use SignerPHP\PdfSigner\Domain\ValueObject\VerifiedCertificate;
+use SignerPHP\PdfSigner\Infrastructure\Native\Service\Cms\Der;
+use SignerPHP\PdfSigner\Presentation\Signer;
 use SignerPHP\PdfSigner\Presentation\SignerBuilder;
+use SignerPHP\PdfSigner\Tests\Support\PdfFixtureFactory;
 
 final class SignerBuilderTest extends TestCase
 {
@@ -864,5 +868,45 @@ final class SignerBuilderTest extends TestCase
         };
 
         return new PdfSigningService($validator, $engine);
+    }
+
+    #[DataProvider('hashAlgorithms')]
+    public function test_the_signature_uses_the_chosen_hash_algorithm(?string $algorithm, string $oid): void
+    {
+        $builder = Signer::signer()
+            ->withPdfContent(PdfFixtureFactory::minimalPdf())
+            ->withCertificatePath(__DIR__.'/../../exemplos/cert.pfx', '1234**')
+            ->withoutDefaultAppearance()
+            ->withPadesBaselineB();
+        if ($algorithm !== null) {
+            $builder->withHashAlgorithm($algorithm);
+        }
+
+        $signed = $builder->sign();
+
+        self::assertTrue(Signer::validation()->withPdfContent($signed)->validate()->allValid);
+        preg_match('/\/Contents\s*<([0-9A-Fa-f]+)>/', $signed, $contents);
+        $digestAlgorithms = bin2hex(Der::set(Der::algorithmIdentifier($oid)));
+        self::assertStringContainsString($digestAlgorithms, strtolower($contents[1]));
+    }
+
+    /**
+     * @return array<string, array{?string, string}>
+     */
+    public static function hashAlgorithms(): array
+    {
+        return [
+            'default' => [null, '2.16.840.1.101.3.4.2.1'],
+            'SHA-256' => ['sha256', '2.16.840.1.101.3.4.2.1'],
+            'SHA-384' => ['SHA384', '2.16.840.1.101.3.4.2.2'],
+            'SHA-512' => ['sha512', '2.16.840.1.101.3.4.2.3'],
+        ];
+    }
+
+    public function test_an_unknown_hash_algorithm_is_refused(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+
+        SignerBuilder::new($this->fakeService())->withHashAlgorithm('SHA-512');
     }
 }

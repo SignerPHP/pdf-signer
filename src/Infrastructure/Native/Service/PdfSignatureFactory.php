@@ -30,7 +30,8 @@ final class PdfSignatureFactory implements SignatureFactoryInterface
             ])
             ->withMetadata($this->toMetadata($context))
             ->withSubFilter($this->resolveSubFilter($context))
-            ->withCertificationLevel($context->options->certificationLevel);
+            ->withCertificationLevel($context->options->certificationLevel)
+            ->withSignatureFieldName($context->options->signatureFieldName);
 
         $appearance = $this->resolveAppearance($context);
         if ($appearance !== null) {

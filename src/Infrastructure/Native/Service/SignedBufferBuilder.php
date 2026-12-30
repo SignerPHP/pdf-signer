@@ -11,12 +11,14 @@ use SignerPHP\PdfCore\PdfValue\PDFValueSimple;
 use SignerPHP\PdfCore\SignatureObject;
 use SignerPHP\PdfCore\Xref\Xref;
 use SignerPHP\PdfSigner\Application\Contract\SignatureProviderInterface;
+use SignerPHP\PdfSigner\Application\DTO\HashAlgorithm;
 use SignerPHP\PdfSigner\Application\DTO\SignatureProfile;
 use SignerPHP\PdfSigner\Application\DTO\SigningContextDto;
 use SignerPHP\PdfSigner\Infrastructure\Native\Contract\ChainAwarePkcs7SignerInterface;
 use SignerPHP\PdfSigner\Infrastructure\Native\Contract\DocumentTimestampApplierInterface;
 use SignerPHP\PdfSigner\Infrastructure\Native\Contract\EncryptedDocumentTimestampApplierInterface;
 use SignerPHP\PdfSigner\Infrastructure\Native\Contract\EncryptedSignedBufferBuilderInterface;
+use SignerPHP\PdfSigner\Infrastructure\Native\Contract\HashAwarePkcs7SignerInterface;
 use SignerPHP\PdfSigner\Infrastructure\Native\Contract\LongTermValidationApplierInterface;
 use SignerPHP\PdfSigner\Infrastructure\Native\Contract\Pkcs7SignerInterface;
 use SignerPHP\PdfSigner\Infrastructure\Native\Contract\PolicyAwarePkcs7SignerInterface;
@@ -155,6 +157,24 @@ final readonly class SignedBufferBuilder implements EncryptedSignedBufferBuilder
         $profile = $context->options->signatureProfile;
         $certificateChainPem = $context->certificate->chainPem;
         $signaturePolicy = $context->options->signaturePolicy;
+        $hashAlgorithm = $context->options->hashAlgorithm;
+        if ($hashAlgorithm !== HashAlgorithm::Sha256) {
+            if (! $this->pkcs7Signer instanceof HashAwarePkcs7SignerInterface) {
+                throw new \LogicException('Choosing the hash algorithm requires a CMS signer that supports it.');
+            }
+
+            return $this->pkcs7Signer->signWithChain(
+                $signableDocument,
+                $signatureProvider,
+                $certificatePem,
+                $profile,
+                $certificateChainPem,
+                $signaturePolicy,
+                $signaturePolicy !== null ? $context->options->timestamp : null,
+                $hashAlgorithm,
+            );
+        }
+
         if ($this->pkcs7Signer instanceof ChainAwarePkcs7SignerInterface && $certificateChainPem !== []) {
             return $this->pkcs7Signer->signWithChain(
                 $signableDocument,

@@ -4,11 +4,22 @@ declare(strict_types=1);
 
 namespace SignerPHP\PdfSigner\Infrastructure\Native\Service;
 
-use SignerPHP\PdfSigner\Infrastructure\Native\Contract\HttpClientInterface;
+use SignerPHP\PdfSigner\Application\DTO\ClientCertificateDto;
+use SignerPHP\PdfSigner\Infrastructure\Native\Contract\ClientCertificateHttpClientInterface;
 use SignerPHP\PdfSigner\Infrastructure\Native\ValueObject\HttpResponse;
 
-final class CurlHttpClient implements HttpClientInterface
+final class CurlHttpClient implements ClientCertificateHttpClientInterface
 {
+    private ?ClientCertificateDto $clientCertificate = null;
+
+    public function withClientCertificate(ClientCertificateDto $certificate): self
+    {
+        $client = clone $this;
+        $client->clientCertificate = $certificate;
+
+        return $client;
+    }
+
     public function request(
         string $method,
         string $url,
@@ -43,6 +54,14 @@ final class CurlHttpClient implements HttpClientInterface
 
         if ($isPost) {
             curl_setopt($ch, CURLOPT_POSTFIELDS, $body);
+        }
+
+        if ($this->clientCertificate !== null) {
+            curl_setopt_array($ch, [
+                CURLOPT_SSLCERTTYPE => 'P12',
+                CURLOPT_SSLCERT_BLOB => $this->clientCertificate->pkcs12,
+                CURLOPT_KEYPASSWD => $this->clientCertificate->password,
+            ]);
         }
 
         $raw = curl_exec($ch);

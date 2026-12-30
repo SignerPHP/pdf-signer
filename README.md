@@ -35,6 +35,7 @@ If you need backend PDF signing with cryptographic validity, this library provid
 
 See [CMS attributes and profile limitations](docs/pades-cms-profiles.md) for precise coverage and conformance evidence.
 - Multiple signatures in the same document
+- Existing signature fields, choice of hash algorithm and timestamp without signature ([details](docs/signature-fields-and-timestamps.md))
 - Optional RFC3161 timestamping
 - RFC3161 timestamping with public default TSA when enabled (`withTimestamp()`)
 - PDF permission protection (for example, block content copying)

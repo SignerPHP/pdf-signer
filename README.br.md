@@ -34,6 +34,7 @@ Se você precisa assinar PDFs no backend com validade criptográfica, esta bibli
 Consulte [atributos CMS e limitações de perfis](docs/pades-cms-profiles.md) para a cobertura e as evidências de conformidade.
 - Múltiplas assinaturas no mesmo documento
 - Carimbo de tempo RFC3161 opcional
+- Campos de assinatura já existentes, escolha do algoritmo de hash e carimbo de tempo sem assinatura ([detalhes, em inglês](docs/signature-fields-and-timestamps.md))
 - Carimbo de tempo RFC3161 com TSA público padrão quando habilitado (`withTimestamp()`)
 - Proteção de PDF por permissões (ex.: bloquear cópia de conteúdo)
 - Validação de assinaturas digitais já existentes no PDF

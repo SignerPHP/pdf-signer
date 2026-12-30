@@ -8,6 +8,7 @@ use SignerPHP\PdfSigner\Application\Contract\DefaultTimestampOptionsProviderInte
 use SignerPHP\PdfSigner\Application\DTO\BrazilSignaturePolicyOptionsDto;
 use SignerPHP\PdfSigner\Application\DTO\CertificateCredentialsDto;
 use SignerPHP\PdfSigner\Application\DTO\CertificationLevel;
+use SignerPHP\PdfSigner\Application\DTO\HashAlgorithm;
 use SignerPHP\PdfSigner\Application\DTO\IcpBrasilPadesPolicy;
 use SignerPHP\PdfSigner\Application\DTO\PdfContentDto;
 use SignerPHP\PdfSigner\Application\DTO\ProtectionOptionsDto;
@@ -51,6 +52,10 @@ final class SignerBuilder
     private ?CertificationLevel $certificationLevel = null;
 
     private ?SignaturePolicyIdentifierDto $signaturePolicy = null;
+
+    private HashAlgorithm $hashAlgorithm = HashAlgorithm::Sha256;
+
+    private ?string $signatureFieldName = null;
 
     public function __construct(
         private readonly PdfSigningService $service,
@@ -201,6 +206,27 @@ final class SignerBuilder
         return $this;
     }
 
+    /**
+     * Signs an existing, unsigned signature field, as named by Signer::signatureFields(). The signature takes
+     * the page and rectangle of the field, and the ones of the appearance are ignored.
+     */
+    public function withSignatureField(string $name): self
+    {
+        $this->signatureFieldName = $name;
+
+        return $this;
+    }
+
+    /**
+     * Digest algorithm of the signature. The one of the timestamp is set in TimestampOptionsDto.
+     */
+    public function withHashAlgorithm(HashAlgorithm|string $algorithm): self
+    {
+        $this->hashAlgorithm = HashAlgorithm::fromString($algorithm);
+
+        return $this;
+    }
+
     public function withBrazilPolicy(BrazilSignaturePolicyOptionsDto $policy): self
     {
         $this->signatureProfile = SignatureProfile::PadesBaselineLTA;
@@ -289,6 +315,8 @@ final class SignerBuilder
                 $this->signaturePolicy,
                 // The protection just applied is opened with its user password; otherwise the caller's password.
                 $this->protection !== null ? $this->protection->userPassword : $this->pdfPassword,
+                $this->hashAlgorithm,
+                $this->signatureFieldName,
             ),
         );
 
