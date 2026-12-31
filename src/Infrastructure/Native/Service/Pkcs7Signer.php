@@ -7,17 +7,18 @@ namespace SignerPHP\PdfSigner\Infrastructure\Native\Service;
 use SignerPHP\PdfCore\Buffer;
 use SignerPHP\PdfCore\SignatureObject;
 use SignerPHP\PdfSigner\Application\Contract\SignatureProviderInterface;
+use SignerPHP\PdfSigner\Application\DTO\HashAlgorithm;
 use SignerPHP\PdfSigner\Application\DTO\SignaturePolicyIdentifierDto;
 use SignerPHP\PdfSigner\Application\DTO\SignatureProfile;
 use SignerPHP\PdfSigner\Application\DTO\SigningPayload;
 use SignerPHP\PdfSigner\Application\DTO\TimestampOptionsDto;
 use SignerPHP\PdfSigner\Domain\Exception\SignProcessException;
-use SignerPHP\PdfSigner\Infrastructure\Native\Contract\ChainAwarePkcs7SignerInterface;
+use SignerPHP\PdfSigner\Infrastructure\Native\Contract\HashAwarePkcs7SignerInterface;
 use SignerPHP\PdfSigner\Infrastructure\Native\Contract\TimestampTokenProviderInterface;
 use SignerPHP\PdfSigner\Infrastructure\Native\Contract\TimestampTokenValidatorInterface;
 use SignerPHP\PdfSigner\Infrastructure\Native\Service\Cms\DetachedCmsAssembler;
 
-final class Pkcs7Signer implements ChainAwarePkcs7SignerInterface
+final class Pkcs7Signer implements HashAwarePkcs7SignerInterface
 {
     public function __construct(
         private readonly DetachedCmsAssembler $cmsAssembler = new DetachedCmsAssembler,
@@ -57,9 +58,10 @@ final class Pkcs7Signer implements ChainAwarePkcs7SignerInterface
         array $certificateChainPem,
         ?SignaturePolicyIdentifierDto $signaturePolicy = null,
         ?TimestampOptionsDto $signatureTimestamp = null,
+        HashAlgorithm $hashAlgorithm = HashAlgorithm::Sha256,
     ): string {
         if ($signaturePolicy === null) {
-            return $this->assembleHex($signableDocument, $signatureProvider, $certificatePem, $profile, $certificateChainPem, null, null);
+            return $this->assembleHex($signableDocument, $signatureProvider, $certificatePem, $profile, $certificateChainPem, null, null, $hashAlgorithm);
         }
 
         if ($signaturePolicy->requiresSignatureTimestamp && $signatureTimestamp === null) {
@@ -77,6 +79,7 @@ final class Pkcs7Signer implements ChainAwarePkcs7SignerInterface
             $certificateChainPem,
             $signaturePolicy,
             $signaturePolicy->requiresSignatureTimestamp ? $signatureTimestamp : null,
+            $hashAlgorithm,
         );
     }
 
@@ -91,6 +94,7 @@ final class Pkcs7Signer implements ChainAwarePkcs7SignerInterface
         array $certificateChainPem,
         ?SignaturePolicyIdentifierDto $signaturePolicy,
         ?TimestampOptionsDto $signatureTimestamp,
+        HashAlgorithm $hashAlgorithm,
     ): string {
         if ($certificatePem === '') {
             throw new SignProcessException('Signing certificate PEM is required to assemble CMS.');
@@ -99,6 +103,7 @@ final class Pkcs7Signer implements ChainAwarePkcs7SignerInterface
         $prepared = $this->cmsAssembler->prepare(
             $signableDocument->raw(),
             $certificatePem,
+            $hashAlgorithm,
             certificateChainPem: $certificateChainPem,
             profile: $profile,
             signaturePolicy: $signaturePolicy,

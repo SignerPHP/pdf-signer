@@ -17,6 +17,28 @@ final class PdfFixtureFactory
             5 => '<< /Producer (SignerPHP Tests) >>',
         ];
 
+        return self::serialize($objects);
+    }
+
+    /**
+     * A page with the unsigned signature field "Customer" at [10 20 110 70], in a form kept inline in the catalog.
+     */
+    public static function pdfWithSignatureField(): string
+    {
+        return self::serialize([
+            1 => '<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] >> >>',
+            2 => '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+            3 => '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 144] /Annots [4 0 R] >>',
+            4 => '<< /Type /Annot /Subtype /Widget /FT /Sig /T (Customer) /P 3 0 R /F 4 /Rect [10 20 110 70] >>',
+            5 => '<< /Producer (SignerPHP Tests) >>',
+        ]);
+    }
+
+    /**
+     * @param  array<int, string>  $objects
+     */
+    private static function serialize(array $objects): string
+    {
         $pdf = "%PDF-1.4\n";
         $offsets = [0 => 0];
 

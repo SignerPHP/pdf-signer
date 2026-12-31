@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace SignerPHP\PdfSigner\Application\DTO;
 
+use InvalidArgumentException;
+
 final readonly class TimestampOptionsDto
 {
     public HashAlgorithm $hashAlgorithm;
@@ -24,7 +26,14 @@ final readonly class TimestampOptionsDto
         public ?string $oauthClientSecret = null,
         public ?string $oauthTokenUrl = null,
         array $customHeaders = [],
+        /** Policy the TSA must apply (reqPolicy of RFC 3161), in dotted notation; null leaves it to the TSA. */
+        public ?string $policyOid = null,
+        public ?ClientCertificateDto $clientCertificate = null,
     ) {
+        if ($policyOid !== null && preg_match('/\A(?:[01]\.(?:[0-9]|[1-3][0-9])|2\.(?:0|[1-9][0-9]*))(?:\.(?:0|[1-9][0-9]*))*\z/', $policyOid) !== 1) {
+            throw new InvalidArgumentException('Invalid TSA policy OID: '.$policyOid);
+        }
+
         $this->hashAlgorithm = HashAlgorithm::fromString($hashAlgorithm);
         $this->customHeaders = $this->normalizeCustomHeaders($customHeaders);
     }

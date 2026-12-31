@@ -33,6 +33,8 @@ class SignatureHandler
 
     private ?CertificationLevel $certificationLevel = null;
 
+    private ?string $signatureFieldName = null;
+
     public function __construct(
         private readonly SignatureObjectAssembler $signatureObjectAssembler = new SignatureObjectAssembler,
     ) {
@@ -105,6 +107,13 @@ class SignatureHandler
         return $this;
     }
 
+    public function withSignatureFieldName(?string $name): self
+    {
+        $this->signatureFieldName = $name;
+
+        return $this;
+    }
+
     public function generateSignatureInDocument(): SignatureObject
     {
         $signatureObject = $this->signatureObjectAssembler->assemble(
@@ -112,6 +121,7 @@ class SignatureHandler
             $this->appearance,
             $this->requireMetadata(),
             $this->certificationLevel?->value,
+            $this->signatureFieldName,
         );
 
         return $signatureObject->withSubFilter($this->subFilter);

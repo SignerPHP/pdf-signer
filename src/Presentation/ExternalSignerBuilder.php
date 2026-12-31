@@ -42,6 +42,8 @@ final class ExternalSignerBuilder
 
     private HashAlgorithm $hashAlgorithm = HashAlgorithm::Sha256;
 
+    private ?string $signatureFieldName = null;
+
     public function __construct(
         private readonly ExternalPdfSigningService $service = new ExternalPdfSigningService,
     ) {}
@@ -129,6 +131,17 @@ final class ExternalSignerBuilder
         return $this;
     }
 
+    /**
+     * Signs an existing, unsigned signature field, as named by Signer::signatureFields(). The signature takes
+     * the page and rectangle of the field, and the ones of the appearance are ignored.
+     */
+    public function withSignatureField(string $name): self
+    {
+        $this->signatureFieldName = $name;
+
+        return $this;
+    }
+
     public function withHashAlgorithm(HashAlgorithm|string $algorithm): self
     {
         $this->hashAlgorithm = HashAlgorithm::fromString($algorithm);
@@ -160,6 +173,8 @@ final class ExternalSignerBuilder
                 $this->signatureProfile,
                 $this->certificationLevel,
                 $this->signaturePolicy,
+                hashAlgorithm: $this->hashAlgorithm,
+                signatureFieldName: $this->signatureFieldName,
             ),
             new SigningCertificateDto($this->certificatePem, $this->certificateChainPem),
         );

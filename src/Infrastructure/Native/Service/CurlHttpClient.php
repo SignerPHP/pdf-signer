@@ -4,11 +4,25 @@ declare(strict_types=1);
 
 namespace SignerPHP\PdfSigner\Infrastructure\Native\Service;
 
-use SignerPHP\PdfSigner\Infrastructure\Native\Contract\HttpClientInterface;
+use SignerPHP\PdfSigner\Application\DTO\ClientCertificateDto;
+use SignerPHP\PdfSigner\Infrastructure\Native\Contract\ClientCertificateHttpClientInterface;
 use SignerPHP\PdfSigner\Infrastructure\Native\ValueObject\HttpResponse;
 
-final class CurlHttpClient implements HttpClientInterface
+final class CurlHttpClient implements ClientCertificateHttpClientInterface
 {
+    private ?ClientCertificateDto $clientCertificate = null;
+
+    /** @param  string|null  $tlsLibrary  as in curl_version()['ssl_version'], which is the default */
+    public function __construct(private readonly ?string $tlsLibrary = null) {}
+
+    public function withClientCertificate(ClientCertificateDto $certificate): self
+    {
+        $client = clone $this;
+        $client->clientCertificate = $certificate;
+
+        return $client;
+    }
+
     public function request(
         string $method,
         string $url,
@@ -45,6 +59,21 @@ final class CurlHttpClient implements HttpClientInterface
             curl_setopt($ch, CURLOPT_POSTFIELDS, $body);
         }
 
+        if ($this->clientCertificate !== null) {
+            // GnuTLS ignores a certificate given in memory, and the request would go without it.
+            if ($this->usesGnuTls()) {
+                return new HttpResponse(0, '', 'libcurl with GnuTLS cannot send the client certificate');
+            }
+            $accepted = curl_setopt_array($ch, [
+                CURLOPT_SSLCERTTYPE => 'P12',
+                CURLOPT_SSLCERT_BLOB => $this->clientCertificate->pkcs12,
+                CURLOPT_KEYPASSWD => $this->clientCertificate->password,
+            ]);
+            if (! $accepted) {
+                return new HttpResponse(0, '', 'libcurl refused the client certificate');
+            }
+        }
+
         $raw = curl_exec($ch);
         $errno = curl_errno($ch);
         $error = $errno !== 0 ? curl_error($ch) : null;
@@ -52,5 +81,13 @@ final class CurlHttpClient implements HttpClientInterface
         curl_close($ch);
 
         return new HttpResponse($status, is_string($raw) ? $raw : '', $error);
+    }
+
+    private function usesGnuTls(): bool
+    {
+        $libraries = $this->tlsLibrary ?? (string) (curl_version()['ssl_version'] ?? '');
+
+        // With more than one library, those not in use are in parentheses.
+        return str_contains((string) preg_replace('/\([^)]*\)/', '', $libraries), 'GnuTLS');
     }
 }
