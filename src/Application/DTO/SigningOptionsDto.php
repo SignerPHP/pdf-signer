@@ -20,6 +20,8 @@ final readonly class SigningOptionsDto
         public HashAlgorithm $hashAlgorithm = HashAlgorithm::Sha256,
         /** Fully qualified name of an existing, unsigned signature field to sign; null creates a new one. */
         public ?string $signatureFieldName = null,
+        /** Bytes kept in the PDF for the CMS signature; null keeps the default (128 KiB, 256 KiB of hex). */
+        public ?int $reservedSignatureSize = null,
     ) {}
 
     public static function empty(): self
